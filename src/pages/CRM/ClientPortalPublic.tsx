@@ -239,18 +239,18 @@ export default function ClientPortalPublic() {
     const handlePrintStartup = (s: any) => {
         let measurementsHtml = '';
         const rows = [
-            { h: s.time_logged, v1: s.volts_l1, v2: s.volts_l2, v3: s.volts_l3, a1: s.amp_l1, a2: s.amp_l2, a3: s.amp_l3, q: s.flow_rate, nd: s.dynamic_level, pd: s.discharge_pressure, pv: s.avg_volts, pa: s.avg_amps, d: s.unbalance_percentage },
-            { h: s.time_logged_2, v1: s.volts_l1_2, v2: s.volts_l2_2, v3: s.volts_l3_2, a1: s.amp_l1_2, a2: s.amp_l2_2, a3: s.amp_l3_2, q: s.flow_rate_2, nd: s.dynamic_level_2, pd: s.discharge_pressure_2, pv: s.avg_volts_2, pa: s.avg_amps_2, d: s.unbalance_percentage_2 },
-            { h: s.time_logged_3, v1: s.volts_l1_3, v2: s.volts_l2_3, v3: s.volts_l3_3, a1: s.amp_l1_3, a2: s.amp_l2_3, a3: s.amp_l3_3, q: s.flow_rate_3, nd: s.dynamic_level_3, pd: s.discharge_pressure_3, pv: s.avg_volts_3, pa: s.avg_amps_3, d: s.unbalance_percentage_3 },
-        ].filter(r => r.h);
+            { h: s.time_logged, v1: s.volts_l1, v2: s.volts_l2, v3: s.volts_l3, a1: s.amp_l1, a2: s.amp_l2, a3: s.amp_l3, q: s.flow_rate, nd: s.dynamic_level, pd: s.discharge_pressure, pv: s.avg_volts, pa: s.avg_amps, d: s.unbalance_percentage, o: s.observations_table },
+            { h: s.time_logged_2, v1: s.volts_l1_2, v2: s.volts_l2_2, v3: s.volts_l3_2, a1: s.amp_l1_2, a2: s.amp_l2_2, a3: s.amp_l3_2, q: s.flow_rate_2, nd: s.dynamic_level_2, pd: s.discharge_pressure_2, pv: s.avg_volts_2, pa: s.avg_amps_2, d: s.unbalance_percentage_2, o: s.observations_table_2 },
+            { h: s.time_logged_3, v1: s.volts_l1_3, v2: s.volts_l2_3, v3: s.volts_l3_3, a1: s.amp_l1_3, a2: s.amp_l2_3, a3: s.amp_l3_3, q: s.flow_rate_3, nd: s.dynamic_level_3, pd: s.discharge_pressure_3, pv: s.avg_volts_3, pa: s.avg_amps_3, d: s.unbalance_percentage_3, o: s.observations_table_3 },
+        ].filter(r => r.h || r.o);
 
         if (rows.length > 0) {
             measurementsHtml = `
             <div class="section-title">Tabla de Mediciones</div>
             <table>
-              <thead><tr><th>Hora</th><th>V L1-L2</th><th>V L2-L3</th><th>V L1-L3</th><th>A L1</th><th>A L2</th><th>A L3</th><th>Caudal</th><th>N.D.</th><th>P.D.</th><th>Prom.V</th><th>Prom.A</th><th>% Desb.</th></tr></thead>
+              <thead><tr><th>Hora</th><th>V L1-L2</th><th>V L2-L3</th><th>V L1-L3</th><th>A L1</th><th>A L2</th><th>A L3</th><th>Caudal</th><th>N.D.</th><th>P.D.</th><th>Prom.V</th><th>Prom.A</th><th>% Desb.</th><th>Observaciones</th></tr></thead>
               <tbody>
-                ${rows.map(r => `<tr><td>${r.h}</td><td>${r.v1||'-'}</td><td>${r.v2||'-'}</td><td>${r.v3||'-'}</td><td>${r.a1||'-'}</td><td>${r.a2||'-'}</td><td>${r.a3||'-'}</td><td>${r.q||'-'}</td><td>${r.nd||'-'}</td><td>${r.pd||'-'}</td><td>${r.pv||'-'}</td><td>${r.pa||'-'}</td><td>${r.d||'-'}%</td></tr>`).join('')}
+                ${rows.map(r => `<tr><td>${r.h||'-'}</td><td>${r.v1||'-'}</td><td>${r.v2||'-'}</td><td>${r.v3||'-'}</td><td>${r.a1||'-'}</td><td>${r.a2||'-'}</td><td>${r.a3||'-'}</td><td>${r.q||'-'}</td><td>${r.nd||'-'}</td><td>${r.pd||'-'}</td><td>${r.pv||'-'}</td><td>${r.pa||'-'}</td><td>${r.d||'-'}%</td><td>${r.o||'-'}</td></tr>`).join('')}
               </tbody>
             </table>`;
         }
@@ -338,7 +338,7 @@ export default function ClientPortalPublic() {
             <div class="field"><div class="field-label">TIPO DE EQUIPO</div><div class="field-value">${u.equipment_type || '-'}</div></div>
             <div class="field"><div class="field-label">TÉCNICO RESPONSABLE</div><div class="field-value">${u.technician || '-'}</div></div>
           </div>
-          ${u.observations ? `<div class="obs"><strong>Observaciones:</strong><br/>${u.observations.replace(/\n/g, '<br/>')}</div>` : ''}
+          ${u.notes ? `<div class="obs"><strong>Observaciones:</strong><br/>${u.notes.replace(/\n/g, '<br/>')}</div>` : ''}
           ${u.photos && u.photos.length > 0 ? `<div class="section-title">Fotografías</div><div class="photos">${u.photos.map((p: any) => `<img src="${p.url}"/>`).join('')}</div>` : ''}
         `;
         openPrintWindow('DESINSTALACIÓN DE EQUIPO', u.folio, u.uninstallation_date, u.location, body);
@@ -370,7 +370,7 @@ export default function ClientPortalPublic() {
             <div class="field"><div class="field-label">Modelo</div><div class="field-value">${p.motor_model || '-'}</div></div>
             <div class="field"><div class="field-label">Amp. Nominal</div><div class="field-value">${p.motor_nom_amps ? p.motor_nom_amps + ' A' : '-'}</div></div>
           </div>
-          ${p.observations ? `<div class="obs"><strong>Observaciones:</strong><br/>${p.observations.replace(/\n/g, '<br/>')}</div>` : ''}
+          ${p.notes ? `<div class="obs"><strong>Observaciones:</strong><br/>${p.notes.replace(/\n/g, '<br/>')}</div>` : ''}
           ${p.photos && p.photos.length > 0 ? `<div class="section-title">Fotografías</div><div class="photos">${p.photos.map((ph: any) => `<img src="${ph.url}"/>`).join('')}</div>` : ''}
         `;
         openPrintWindow('CUADRO ELÉCTRICO', p.folio, p.record_date, p.location || p.well_name, body);
@@ -383,9 +383,9 @@ export default function ClientPortalPublic() {
             rowsHtml = `
             <div class="section-title">Lecturas de Aforo</div>
             <table>
-              <thead><tr><th>Día</th><th>Hora</th><th>N.D. (m)</th><th>Caudal (LPS)</th></tr></thead>
+              <thead><tr><th>Día</th><th>Hora</th><th>N.D. (m)</th><th>Caudal (LPS)</th><th>Observaciones</th></tr></thead>
               <tbody>
-                ${sorted.map(m => `<tr><td>${m.day_label || '-'}</td><td>${m.hour_label || '-'}</td><td>${m.dynamic_level || '-'}</td><td>${m.flow_lps || '-'}</td></tr>`).join('')}
+                ${sorted.map(m => `<tr><td>${m.day_label || '-'}</td><td>${m.hour_label || '-'}</td><td>${m.dynamic_level || '-'}</td><td>${m.flow_lps || '-'}</td><td>${m.observations || '-'}</td></tr>`).join('')}
               </tbody>
             </table>`;
         }
@@ -395,6 +395,7 @@ export default function ClientPortalPublic() {
             <div class="field"><div class="field-label">Técnico</div><div class="field-value">${a.technician || '-'}</div></div>
           </div>
           ${rowsHtml}
+          ${a.observations ? `<div class="obs"><strong>Observaciones:</strong><br/>${a.observations.replace(/\n/g, '<br/>')}</div>` : ''}
         `;
         openPrintWindow(`AFORO DE POZO (${a.duration_hours || ''}H)`, a.folio, a.created_at ? new Date(a.created_at).toLocaleDateString() : '', a.location, body);
     };
@@ -552,8 +553,9 @@ export default function ClientPortalPublic() {
                                     <div><span className="block text-xs text-slate-400">Diám. Ademe</span><span className="font-medium">{v.ademe_diameter || '-'}</span></div>
                                 </div>
                                 {v.casing_observations && (
-                                    <div className="text-sm text-slate-700 bg-yellow-50 p-3 rounded-lg border border-yellow-100 mb-4">
-                                        <strong>Observaciones:</strong> {v.casing_observations}
+                                    <div className="text-sm text-slate-700 mb-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
+                                        <strong className="text-amber-800">Observaciones:</strong>
+                                        <p className="mt-1 whitespace-pre-line">{v.casing_observations}</p>
                                     </div>
                                 )}
                                 {v.photos && v.photos.length > 0 && (
@@ -581,7 +583,7 @@ export default function ClientPortalPublic() {
                                 />
 
                                 {/* Tabla de mediciones */}
-                                {(s.time_logged || s.time_logged_2 || s.time_logged_3) && (
+                                {(s.time_logged || s.time_logged_2 || s.time_logged_3 || s.observations_table || s.observations_table_2 || s.observations_table_3) && (
                                     <div className="mb-4">
                                         <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Tabla de Mediciones</h4>
                                         <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -601,14 +603,15 @@ export default function ClientPortalPublic() {
                                                         <th className="px-2 py-2 border-b border-slate-200">Prom.V</th>
                                                         <th className="px-2 py-2 border-b border-slate-200">Prom.A</th>
                                                         <th className="px-2 py-2 border-b border-slate-200">% Desb.</th>
+                                                        <th className="px-2 py-2 border-b border-slate-200">Observaciones</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {[
-                                                        { h: s.time_logged, v1: s.volts_l1, v2: s.volts_l2, v3: s.volts_l3, a1: s.amp_l1, a2: s.amp_l2, a3: s.amp_l3, q: s.flow_rate, nd: s.dynamic_level, pd: s.discharge_pressure, pv: s.avg_volts, pa: s.avg_amps, d: s.unbalance_percentage },
-                                                        { h: s.time_logged_2, v1: s.volts_l1_2, v2: s.volts_l2_2, v3: s.volts_l3_2, a1: s.amp_l1_2, a2: s.amp_l2_2, a3: s.amp_l3_2, q: s.flow_rate_2, nd: s.dynamic_level_2, pd: s.discharge_pressure_2, pv: s.avg_volts_2, pa: s.avg_amps_2, d: s.unbalance_percentage_2 },
-                                                        { h: s.time_logged_3, v1: s.volts_l1_3, v2: s.volts_l2_3, v3: s.volts_l3_3, a1: s.amp_l1_3, a2: s.amp_l2_3, a3: s.amp_l3_3, q: s.flow_rate_3, nd: s.dynamic_level_3, pd: s.discharge_pressure_3, pv: s.avg_volts_3, pa: s.avg_amps_3, d: s.unbalance_percentage_3 },
-                                                    ].filter(r => r.h).map((r, i) => (
+                                                        { h: s.time_logged, v1: s.volts_l1, v2: s.volts_l2, v3: s.volts_l3, a1: s.amp_l1, a2: s.amp_l2, a3: s.amp_l3, q: s.flow_rate, nd: s.dynamic_level, pd: s.discharge_pressure, pv: s.avg_volts, pa: s.avg_amps, d: s.unbalance_percentage, o: s.observations_table },
+                                                        { h: s.time_logged_2, v1: s.volts_l1_2, v2: s.volts_l2_2, v3: s.volts_l3_2, a1: s.amp_l1_2, a2: s.amp_l2_2, a3: s.amp_l3_2, q: s.flow_rate_2, nd: s.dynamic_level_2, pd: s.discharge_pressure_2, pv: s.avg_volts_2, pa: s.avg_amps_2, d: s.unbalance_percentage_2, o: s.observations_table_2 },
+                                                        { h: s.time_logged_3, v1: s.volts_l1_3, v2: s.volts_l2_3, v3: s.volts_l3_3, a1: s.amp_l1_3, a2: s.amp_l2_3, a3: s.amp_l3_3, q: s.flow_rate_3, nd: s.dynamic_level_3, pd: s.discharge_pressure_3, pv: s.avg_volts_3, pa: s.avg_amps_3, d: s.unbalance_percentage_3, o: s.observations_table_3 },
+                                                    ].filter(r => r.h || r.o).map((r, i) => (
                                                         <tr key={i} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                                                             <td className="px-2 py-2 font-medium">{r.h || '-'}</td>
                                                             <td className="px-2 py-2">{r.v1 || '-'}</td>
@@ -623,6 +626,7 @@ export default function ClientPortalPublic() {
                                                             <td className="px-2 py-2 font-semibold text-sky-700">{r.pv || '-'}</td>
                                                             <td className="px-2 py-2 font-semibold text-sky-700">{r.pa || '-'}</td>
                                                             <td className="px-2 py-2 font-semibold text-amber-600">{r.d || '-'}%</td>
+                                                            <td className="px-2 py-2 min-w-[140px] text-left">{r.o || '-'}</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -780,10 +784,10 @@ export default function ClientPortalPublic() {
                                 </div>
 
                                 {/* Observaciones */}
-                                {u.observations && (
+                                {u.notes && (
                                     <div className="text-sm text-slate-700 mb-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
                                         <strong className="text-amber-800">Observaciones:</strong>
-                                        <p className="mt-1 whitespace-pre-line">{u.observations}</p>
+                                        <p className="mt-1 whitespace-pre-line">{u.notes}</p>
                                     </div>
                                 )}
 
@@ -854,10 +858,10 @@ export default function ClientPortalPublic() {
                                 </div>
 
                                 {/* Observaciones */}
-                                {p.observations && (
+                                {p.notes && (
                                     <div className="text-sm text-slate-700 mb-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
                                         <strong className="text-amber-800">Observaciones:</strong>
-                                        <p className="mt-1 whitespace-pre-line">{p.observations}</p>
+                                        <p className="mt-1 whitespace-pre-line">{p.notes}</p>
                                     </div>
                                 )}
 
@@ -893,27 +897,38 @@ export default function ClientPortalPublic() {
                                                     <th className="px-4 py-2 border-b border-slate-200">Hora</th>
                                                     <th className="px-4 py-2 border-b border-slate-200">N.D.</th>
                                                     <th className="px-4 py-2 border-b border-slate-200">Caudal (LPS)</th>
+                                                    <th className="px-4 py-2 border-b border-slate-200">Observaciones</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {(a.measurements as any[]).sort((x,y) => x.row_index - y.row_index).slice(0,5).map((m: any, i) => (
+                                                {/* Las lecturas con observaciones siempre se muestran, aunque pasen de las primeras 5 */}
+                                                {(a.measurements as any[]).sort((x,y) => x.row_index - y.row_index).filter((m: any, i) => i < 5 || m.observations).map((m: any, i) => (
                                                     <tr key={i} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                                                         <td className="px-4 py-2 font-medium">{m.day_label || '-'}</td>
                                                         <td className="px-4 py-2">{m.hour_label || '-'}</td>
                                                         <td className="px-4 py-2">{m.dynamic_level || '-'}</td>
                                                         <td className="px-4 py-2">{m.flow_lps || '-'}</td>
+                                                        <td className="px-4 py-2">{m.observations || '-'}</td>
                                                     </tr>
                                                 ))}
                                             </tbody>
                                         </table>
-                                        {a.measurements.length > 5 && (
+                                        {(a.measurements as any[]).filter((m: any, i) => i >= 5 && !m.observations).length > 0 && (
                                             <div className="bg-slate-50 py-2 text-center text-xs text-slate-500 border-t border-slate-200">
-                                                Y {a.measurements.length - 5} lecturas más...
+                                                Y {(a.measurements as any[]).filter((m: any, i) => i >= 5 && !m.observations).length} lecturas más...
                                             </div>
                                         )}
                                     </div>
                                 ) : (
                                     <p className="text-sm text-slate-500">Sin lecturas registradas.</p>
+                                )}
+
+                                {/* Observaciones */}
+                                {a.observations && (
+                                    <div className="text-sm text-slate-700 mt-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
+                                        <strong className="text-amber-800">Observaciones:</strong>
+                                        <p className="mt-1 whitespace-pre-line">{a.observations}</p>
+                                    </div>
                                 )}
                             </div>
                         ))}

@@ -278,6 +278,7 @@ export default function ClientWellLogPublic() {
                                             <th className="px-4 py-3 text-left font-semibold text-slate-500">Técnico</th>
                                             <th className="px-2 py-3 text-center font-semibold text-slate-500">📷</th>
                                             {MONITORING_FIELDS.map(f => <th key={f.key} className="px-2 py-3 text-right font-semibold text-slate-500" title={f.label}>{f.label.substring(0, 8)}</th>)}
+                                            <th className="px-4 py-3 text-left font-semibold text-slate-500">Observaciones</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
@@ -297,6 +298,7 @@ export default function ClientWellLogPublic() {
                                                     const val = (log as unknown as Record<string, number | null>)[f.key];
                                                     return <td key={f.key} className="px-2 py-3 text-right text-slate-600">{val != null ? val : '—'}</td>;
                                                 })}
+                                                <td className="px-4 py-3 min-w-[200px] whitespace-pre-line text-slate-600">{log.observations || '—'}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -451,7 +453,7 @@ export default function ClientWellLogPublic() {
                                                         <span className="material-symbols-outlined text-[16px]">warning</span>
                                                         Observaciones (Ademe)
                                                     </span>
-                                                    <p className="text-amber-900">{v.casing_observations}</p>
+                                                    <p className="whitespace-pre-line text-amber-900">{v.casing_observations}</p>
                                                 </div>
                                             )}
                                         </div>
