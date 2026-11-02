@@ -11,6 +11,7 @@ import {
     URGENCY_LABELS, URGENCY_COLORS,
     PICKUP_METHOD_LABELS,
     formatCurrencyRepair, getRepairTotalCost, getRepairDaysElapsed,
+    RepairClientContact, resolveRepairContact,
 } from '../../types/repairs';
 import { EQUIPMENT_TYPE_ICONS } from '../../types/maintenance';
 
@@ -74,11 +75,11 @@ export default function RepairsDashboard() {
     const fetchAll = useCallback(async () => {
         setLoading(true);
         const [rRes, eRes, wRes, cRes, cliRes, weRes] = await Promise.all([
-            supabase.from('equipment_repairs').select('*, equipment:installed_equipment(id, name, well_name, equipment_type, brand, model, serial_number), client:clients(id, company_name, phone, email)').order('report_date', { ascending: false }),
+            supabase.from('equipment_repairs').select('*, equipment:installed_equipment(id, name, well_name, equipment_type, brand, model, serial_number, client:clients(id, company_name, contact_name, phone, email)), client:clients(id, company_name, contact_name, phone, email)').order('report_date', { ascending: false }),
             supabase.from('installed_equipment').select('id, name, well_name, equipment_type, client_id, client:clients(id, company_name, phone, email)'),
             supabase.from('external_workshops').select('*').order('name'),
             supabase.from('shipping_carriers').select('*').order('name'),
-            supabase.from('clients').select('id, company_name').order('company_name'),
+            supabase.from('clients').select('id, company_name, contact_name, phone, email').order('company_name'),
             supabase.from('warehouse_equipment').select('*, observations:warehouse_equipment_observations(*)').order('category').order('name'),
         ]);
         setRepairs((rRes.data as EquipmentRepair[]) || []);
@@ -100,7 +101,7 @@ export default function RepairsDashboard() {
         let resolvedExternalClientName = null;
 
         if (equipSource === 'client') {
-            const matchedClient = clients.find(c => c.company_name === form.client_name_input);
+            const matchedClient = clients.find(c => c.company_name?.trim().toLowerCase() === form.client_name_input.trim().toLowerCase());
             if (matchedClient) {
                 resolvedClientId = matchedClient.id;
             } else if (form.client_name_input.trim()) {
@@ -437,7 +438,7 @@ export default function RepairsDashboard() {
                                 <div className="flex flex-1 flex-col gap-2 p-3 overflow-y-auto max-h-[60vh]">
                                     {items.length === 0 && <p className="text-center text-xs text-slate-400 py-6">Sin reparaciones</p>}
                                     {items.map(r => (
-                                        <KanbanCard key={r.id} repair={r} onStatusChange={handleStatusChange} onClick={() => navigate(`/repairs/${r.id}`)} />
+                                        <KanbanCard key={r.id} repair={r} clients={clients} onStatusChange={handleStatusChange} onClick={() => navigate(`/repairs/${r.id}`)} />
                                     ))}
                                 </div>
                             </div>
@@ -691,12 +692,12 @@ export default function RepairsDashboard() {
                                             <div>
                                                 <input list="clients-ext-list" value={form.client_name_input} onChange={e => {
                                                     const cName = e.target.value;
-                                                    const matchedC = clients.find(c => c.company_name?.toLowerCase() === cName.trim().toLowerCase());
+                                                    const matchedC = clients.find(c => c.company_name?.trim().toLowerCase() === cName.trim().toLowerCase());
                                                     setForm(prev => ({
                                                         ...prev,
                                                         client_name_input: cName,
-                                                        client_phone: matchedC?.phone || prev.client_phone,
-                                                        client_email: matchedC?.email || prev.client_email,
+                                                        client_phone: matchedC ? (matchedC.phone || '') : prev.client_phone,
+                                                        client_email: matchedC ? (matchedC.email || '') : prev.client_email,
                                                     }));
                                                 }} placeholder="Seleccionar o escribir cliente (opcional)..." className={inputClass} />
                                                 <datalist id="clients-ext-list">
@@ -793,12 +794,13 @@ export default function RepairsDashboard() {
 }
 
 /* Kanban Card */
-function KanbanCard({ repair: r, onStatusChange, onClick }: { repair: EquipmentRepair; onStatusChange: (id: string, status: RepairStatus) => void; onClick: () => void }) {
+function KanbanCard({ repair: r, clients, onStatusChange, onClick }: { repair: EquipmentRepair; clients: RepairClientContact[]; onStatusChange: (id: string, status: RepairStatus) => void; onClick: () => void }) {
     const days = getRepairDaysElapsed(r.report_date);
     const urgencyColor = URGENCY_COLORS[r.urgency];
     const statusColor = REPAIR_STATUS_COLORS[r.status];
     const nextOptions = NEXT_STATUS_MAP[r.status] || [];
     const isWarehouse = (r as any).repair_source === 'warehouse';
+    const contact = resolveRepairContact(r, clients);
 
     return (
         <div onClick={onClick} className="cursor-pointer rounded-xl border border-slate-200/60 bg-white p-4 shadow-sm transition-all hover:shadow-md dark:border-slate-700/60 dark:bg-slate-800/80">
@@ -829,8 +831,9 @@ function KanbanCard({ repair: r, onStatusChange, onClick }: { repair: EquipmentR
             <div className="flex items-start justify-between text-[10px] text-slate-400 mb-1">
                 <div className="truncate flex flex-col gap-0.5">
                     <span>{isWarehouse ? <span className="text-orange-500 font-medium">Bodega Núcleo</span> : (r.external_client_name || r.client?.company_name || '—')}</span>
-                    {r.client?.phone && <span className="text-[9px] text-slate-400 flex items-center gap-1"><span className="material-symbols-outlined text-[10px]">phone</span>{r.client.phone}</span>}
-                    {r.client?.email && <span className="text-[9px] text-slate-400 flex items-center gap-1"><span className="material-symbols-outlined text-[10px]">mail</span>{r.client.email}</span>}
+                    {!isWarehouse && contact.contactName && <span className="text-[9px] text-slate-400 flex items-center gap-1"><span className="material-symbols-outlined text-[10px]">person</span>{contact.contactName}</span>}
+                    {!isWarehouse && contact.phone && <span className="text-[9px] text-slate-400 flex items-center gap-1"><span className="material-symbols-outlined text-[10px]">phone</span>{contact.phone}</span>}
+                    {!isWarehouse && contact.email && <span className="text-[9px] text-slate-400 flex items-center gap-1"><span className="material-symbols-outlined text-[10px]">mail</span>{contact.email}</span>}
                 </div>
                 <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${urgencyColor.bg} ${urgencyColor.text} font-bold`}>
                     <span className={`h-1.5 w-1.5 rounded-full ${urgencyColor.dot}`} />{URGENCY_LABELS[r.urgency]}
@@ -847,8 +850,7 @@ function KanbanCard({ repair: r, onStatusChange, onClick }: { repair: EquipmentR
 
             {/* Contacto del cliente — acciones rápidas de aviso */}
             {(() => {
-                const phone = (r as any).client_phone || r.client?.phone;
-                const email = (r as any).client_email || r.client?.email;
+                const { phone, email } = contact;
                 const clientName = r.external_client_name || r.client?.company_name || 'Cliente';
                 const equipName = r.external_equipment_name || r.equipment?.well_name || r.equipment?.name || 'su equipo';
                 const deadline = (r as any).pickup_deadline_date;

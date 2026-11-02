@@ -100,9 +100,31 @@ export interface EquipmentRepair {
     created_at: string;
     updated_at: string;
     // Joins
-    equipment?: { id: string; name: string; well_name: string | null; equipment_type: string; brand: string | null; model: string | null; serial_number: string | null };
-    client?: { id: string; company_name: string; phone?: string; email?: string };
+    equipment?: { id: string; name: string; well_name: string | null; equipment_type: string; brand: string | null; model: string | null; serial_number: string | null; client?: RepairClientContact | null };
+    client?: RepairClientContact | null;
     shipping_guide_photos?: any[];
+}
+
+export interface RepairClientContact {
+    id: string;
+    company_name: string;
+    contact_name?: string | null;
+    phone?: string | null;
+    email?: string | null;
+}
+
+// Lo capturado en la reparación tiene prioridad; lo demás se toma del CRM
+export function resolveRepairContact(repair: EquipmentRepair, clients: RepairClientContact[] = []) {
+    const externalName = repair.external_client_name?.trim().toLowerCase();
+    const crmClient = repair.client
+        || repair.equipment?.client
+        || (externalName ? clients.find(c => c.company_name?.trim().toLowerCase() === externalName) : undefined);
+
+    return {
+        contactName: crmClient?.contact_name || null,
+        phone: repair.client_phone || crmClient?.phone || null,
+        email: repair.client_email || crmClient?.email || null,
+    };
 }
 
 export interface RepairPart {

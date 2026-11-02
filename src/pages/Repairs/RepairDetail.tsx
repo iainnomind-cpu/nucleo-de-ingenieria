@@ -10,6 +10,7 @@ import {
     URGENCY_LABELS, URGENCY_COLORS,
     PICKUP_METHOD_LABELS, PART_SOURCE_LABELS,
     formatCurrencyRepair, getRepairTotalCost, getRepairDaysElapsed,
+    resolveRepairContact,
 } from '../../types/repairs';
 import { PhotoAttachment } from '../../types/photos';
 import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
@@ -69,13 +70,13 @@ export default function RepairDetail() {
         if (!id) return;
         setLoading(true);
         const [rRes, pRes, tRes, cRes, wRes, eqRes, cliRes] = await Promise.all([
-            supabase.from('equipment_repairs').select('*, equipment:installed_equipment(id, name, well_name, equipment_type, brand, model, serial_number), client:clients(id, company_name, phone, email)').eq('id', id).single(),
+            supabase.from('equipment_repairs').select('*, equipment:installed_equipment(id, name, well_name, equipment_type, brand, model, serial_number, client:clients(id, company_name, contact_name, phone, email)), client:clients(id, company_name, contact_name, phone, email)').eq('id', id).single(),
             supabase.from('repair_parts').select('*').eq('repair_id', id).order('created_at'),
             supabase.from('repair_timeline').select('*').eq('repair_id', id).order('created_at', { ascending: false }),
             supabase.from('shipping_carriers').select('*').order('name'),
             supabase.from('external_workshops').select('*').order('name'),
             supabase.from('installed_equipment').select('id, name, well_name, equipment_type, client_id, client:clients(id, company_name, phone, email)'),
-            supabase.from('clients').select('id, company_name').order('company_name'),
+            supabase.from('clients').select('id, company_name, contact_name, phone, email').order('company_name'),
         ]);
         if (!rRes.data) { navigate('/repairs'); return; }
         const repairData = rRes.data as EquipmentRepair;
@@ -235,6 +236,8 @@ export default function RepairDetail() {
     const total = getRepairTotalCost(repair);
     const statusColor = REPAIR_STATUS_COLORS[repair.status];
     const urgencyColor = URGENCY_COLORS[repair.urgency];
+    const isWarehouseRepair = (repair as any).repair_source === 'warehouse';
+    const contact = isWarehouseRepair ? { contactName: null, phone: null, email: null } : resolveRepairContact(repair, clients);
     const isActive = !['completed', 'cancelled'].includes(repair.status);
     const nextOptions = NEXT_STATUS_MAP[repair.status] || [];
 
@@ -335,7 +338,7 @@ export default function RepairDetail() {
                             </h4>
                             <div className="flex items-center gap-3">
                                 <span className="text-xs text-slate-400">{new Date(repair.report_date).toLocaleDateString('es-MX')}</span>
-                                {editSection !== 'report' && <button onClick={() => startEdit('report', { is_external: !repair.equipment_id, equipment_id: repair.equipment_id || '', external_equipment_name: repair.external_equipment_name || '', client_name_input: repair.external_client_name || repair.client?.company_name || '', failure_description: repair.failure_description || '', failure_type: repair.failure_type || 'other', urgency: repair.urgency || 'normal', reported_by: repair.reported_by || '', assigned_to: repair.assigned_to || '', report_date: repair.report_date || '', client_phone: repair.client_phone || '', client_email: repair.client_email || '', pickup_deadline_date: repair.pickup_deadline_date || '' })} className="text-xs text-primary font-semibold">Editar</button>}
+                                {editSection !== 'report' && <button onClick={() => startEdit('report', { is_external: !repair.equipment_id, equipment_id: repair.equipment_id || '', external_equipment_name: repair.external_equipment_name || '', client_name_input: repair.external_client_name || repair.client?.company_name || '', failure_description: repair.failure_description || '', failure_type: repair.failure_type || 'other', urgency: repair.urgency || 'normal', reported_by: repair.reported_by || '', assigned_to: repair.assigned_to || '', report_date: repair.report_date || '', client_phone: contact.phone || '', client_email: contact.email || '', pickup_deadline_date: repair.pickup_deadline_date || '' })} className="text-xs text-primary font-semibold">Editar</button>}
                             </div>
                         </div>
                         {editSection === 'report' ? (
@@ -358,7 +361,16 @@ export default function RepairDetail() {
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                 <input value={editData.external_equipment_name} onChange={e => setEditData({ ...editData, external_equipment_name: e.target.value })} required placeholder="Nombre o descripción del equipo..." className={inputClass} />
                                                 <div>
-                                                    <input list="clients-ext-list-edit" value={editData.client_name_input} onChange={e => setEditData({ ...editData, client_name_input: e.target.value })} placeholder="Seleccionar o escribir cliente (opcional)..." className={inputClass} />
+                                                    <input list="clients-ext-list-edit" value={editData.client_name_input} onChange={e => {
+                                                        const cName = e.target.value;
+                                                        const matchedC = clients.find(c => c.company_name?.trim().toLowerCase() === cName.trim().toLowerCase());
+                                                        setEditData({
+                                                            ...editData,
+                                                            client_name_input: cName,
+                                                            client_phone: matchedC ? (matchedC.phone || '') : editData.client_phone,
+                                                            client_email: matchedC ? (matchedC.email || '') : editData.client_email,
+                                                        });
+                                                    }} placeholder="Seleccionar o escribir cliente (opcional)..." className={inputClass} />
                                                     <datalist id="clients-ext-list-edit">
                                                         {clients.map(c => <option key={c.id} value={c.company_name} />)}
                                                     </datalist>
@@ -397,23 +409,29 @@ export default function RepairDetail() {
                                     {repair.assigned_to && <span>Asignado: <strong>{repair.assigned_to}</strong></span>}
                                 </div>
                                 {/* Contacto del cliente para avisos */}
-                                {(repair.client_phone || repair.client_email || repair.pickup_deadline_date) && (
+                                {(contact.phone || contact.email || repair.pickup_deadline_date) && (
                                     <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/50 p-3 dark:border-sky-800/40 dark:bg-sky-900/10">
                                         <p className="text-[10px] font-bold uppercase text-sky-600 dark:text-sky-400 mb-2 flex items-center gap-1">
                                             <span className="material-symbols-outlined text-[12px]">contact_phone</span>
                                             Contacto para Avisos de Recogida
                                         </p>
                                         <div className="flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-300">
-                                            {repair.client_phone && (
+                                            {contact.contactName && (
                                                 <span className="flex items-center gap-1">
-                                                    <span className="material-symbols-outlined text-[14px] text-green-500">phone</span>
-                                                    <a href={`https://wa.me/${repair.client_phone.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="font-semibold text-green-600 hover:underline dark:text-green-400">{repair.client_phone}</a>
+                                                    <span className="material-symbols-outlined text-[14px] text-slate-400">person</span>
+                                                    <span className="font-semibold">{contact.contactName}</span>
                                                 </span>
                                             )}
-                                            {repair.client_email && (
+                                            {contact.phone && (
+                                                <span className="flex items-center gap-1">
+                                                    <span className="material-symbols-outlined text-[14px] text-green-500">phone</span>
+                                                    <a href={`https://wa.me/${contact.phone.replace(/\D/g,'')}`} target="_blank" rel="noreferrer" className="font-semibold text-green-600 hover:underline dark:text-green-400">{contact.phone}</a>
+                                                </span>
+                                            )}
+                                            {contact.email && (
                                                 <span className="flex items-center gap-1">
                                                     <span className="material-symbols-outlined text-[14px] text-sky-500">mail</span>
-                                                    <a href={`mailto:${repair.client_email}`} className="font-semibold text-sky-600 hover:underline dark:text-sky-400">{repair.client_email}</a>
+                                                    <a href={`mailto:${contact.email}`} className="font-semibold text-sky-600 hover:underline dark:text-sky-400">{contact.email}</a>
                                                 </span>
                                             )}
                                             {repair.pickup_deadline_date && (
@@ -425,8 +443,8 @@ export default function RepairDetail() {
                                         </div>
                                         {/* Botones de aviso rápido */}
                                         <div className="mt-2 flex flex-wrap gap-2">
-                                            {repair.client_phone && (
-                                                <a href={`https://wa.me/${repair.client_phone.replace(/\D/g,'')}?text=${encodeURIComponent(
+                                            {contact.phone && (
+                                                <a href={`https://wa.me/${contact.phone.replace(/\D/g,'')}?text=${encodeURIComponent(
                                                     `Hola ${repair.external_client_name || repair.client?.company_name || 'Cliente'}, le recordamos que su equipo "${repair.external_equipment_name || repair.equipment?.well_name || repair.equipment?.name || 'en reparación'}" se encuentra en nuestro taller Núcleo de Ingeniería.${repair.pickup_deadline_date ? ` Tiene hasta el ${new Date(repair.pickup_deadline_date + 'T12:00:00').toLocaleDateString('es-MX')} para recogerlo, de lo contrario será desechado.` : ' Le pedimos que pase a recogerlo a la brevedad.'}`
                                                 )}`} target="_blank" rel="noreferrer"
                                                     className="flex items-center gap-1 rounded-lg bg-green-100 px-3 py-1.5 text-[11px] font-bold text-green-700 hover:bg-green-200 dark:bg-green-900/30 dark:text-green-400">
@@ -434,8 +452,8 @@ export default function RepairDetail() {
                                                     Recordatorio WA
                                                 </a>
                                             )}
-                                            {repair.client_phone && (
-                                                <a href={`https://wa.me/${repair.client_phone.replace(/\D/g,'')}?text=${encodeURIComponent(
+                                            {contact.phone && (
+                                                <a href={`https://wa.me/${contact.phone.replace(/\D/g,'')}?text=${encodeURIComponent(
                                                     `Hola ${repair.external_client_name || repair.client?.company_name || 'Cliente'}, su equipo "${repair.external_equipment_name || repair.equipment?.well_name || repair.equipment?.name || 'en espera'}" lleva tiempo con nosotros esperando confirmación. ¿Desea que procedamos con la reparación o pasará a recogerlo?`
                                                 )}`} target="_blank" rel="noreferrer"
                                                     className="flex items-center gap-1 rounded-lg bg-amber-100 px-3 py-1.5 text-[11px] font-bold text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-400">
@@ -443,8 +461,8 @@ export default function RepairDetail() {
                                                     ¿Se repara? (15 días)
                                                 </a>
                                             )}
-                                            {repair.client_email && (
-                                                <a href={`mailto:${repair.client_email}?subject=${encodeURIComponent(`Equipo en taller: ${repair.external_equipment_name || repair.equipment?.well_name || repair.equipment?.name || ''}`)}&body=${encodeURIComponent(
+                                            {contact.email && (
+                                                <a href={`mailto:${contact.email}?subject=${encodeURIComponent(`Equipo en taller: ${repair.external_equipment_name || repair.equipment?.well_name || repair.equipment?.name || ''}`)}&body=${encodeURIComponent(
                                                     `Estimado(a) ${repair.external_client_name || repair.client?.company_name || 'Cliente'},
 
 Le recordamos que su equipo se encuentra en nuestro taller Núcleo de Ingeniería.${repair.pickup_deadline_date ? `
