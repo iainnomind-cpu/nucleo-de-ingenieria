@@ -158,3 +158,19 @@ export interface AccountSummary {
     // Agrupación de gastos
     expenses_by_category: Record<string, number>;
 }
+
+export interface ClientSecondaryContact {
+    id: string;
+    client_id: string;
+    full_name: string;
+    position: string | null;
+    area: string | null;
+    phone: string | null;
+    email: string | null;
+    notes: string | null;
+    is_active: boolean;
+    created_by: string | null;
+    created_at: string;
+    updated_at: string;
+    client?: { id: string; company_name: string; contact_name: string | null; phone: string | null; email: string | null };
+}
