@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+﻿import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
 
@@ -142,11 +142,12 @@ export default function AforoTab() {
                 recordId = data.id;
             }
 
+            const now = new Date().toISOString();
             const measToInsert = measurements
                 .filter(m => m.day_label || m.hour_label || m.dynamic_level || m.flow_lps)
                 .map(m => {
                     const { id, ...rest } = m;
-                    return { ...rest, aforo_id: recordId };
+                    return { ...rest, aforo_id: recordId, created_at: now };
                 });
             if (measToInsert.length > 0) {
                 const { error: measErr } = await supabase.from('aforo_measurements').insert(measToInsert);
