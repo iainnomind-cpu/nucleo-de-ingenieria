@@ -1,6 +1,10 @@
 ﻿import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
+import {
+    AforoStabilityPoint, buildAforoCurveSvg, suggestStabilityPoints, openAforoReport,
+    getClientPortalAforoLink, parseAforoNumber, formatAforoNumber,
+} from '../../lib/aforoReport';
 
 interface AforoRecord {
     id: string;
@@ -28,9 +32,19 @@ interface AforoRecord {
     start_datetime?: string;
     aforo_formula?: string;
     observations?: string;
-    client?: { id: string; company_name: string };
+    recommendations?: string;
+    recommended_flow_lps?: number | string | null;
+    stability_points?: AforoStabilityPoint[] | null;
+    client?: { id: string; company_name: string; phone?: string | null };
     measurements?: AforoMeasurement[];
     created_at?: string;
+}
+
+// Puntos de estabilidad en edición (texto para permitir decimales a medio escribir)
+interface PointDraft {
+    level_m: string;
+    flow_lps: string;
+    speed: string;
 }
 
 interface AforoMeasurement {
@@ -72,7 +86,24 @@ const EMPTY_FORM: Omit<AforoRecord, 'id'> = {
     start_datetime: '',
     aforo_formula: '',
     observations: '',
+    recommendations: '',
+    recommended_flow_lps: '',
 };
+
+function toPointDrafts(points: AforoStabilityPoint[] | null | undefined): PointDraft[] {
+    return (points || []).map(p => ({
+        level_m: p.level_m != null ? String(p.level_m) : '',
+        flow_lps: p.flow_lps != null ? String(p.flow_lps) : '',
+        speed: p.speed || '',
+    }));
+}
+
+function toStabilityPoints(drafts: PointDraft[]): AforoStabilityPoint[] {
+    return drafts
+        .map(d => ({ level_m: parseAforoNumber(d.level_m), flow_lps: parseAforoNumber(d.flow_lps), speed: d.speed.trim() || null }))
+        .filter(p => p.level_m !== null && p.flow_lps !== null)
+        .sort((a, b) => (a.level_m as number) - (b.level_m as number));
+}
 
 function makeEmptyMeasurements(count: number): AforoMeasurement[] {
     return Array.from({ length: count }, (_, i) => ({
@@ -85,19 +116,20 @@ function makeEmptyMeasurements(count: number): AforoMeasurement[] {
 export default function AforoTab() {
     const { user } = useAuth();
     const [records, setRecords] = useState<AforoRecord[]>([]);
-    const [clients, setClients] = useState<{ id: string; company_name: string }[]>([]);
+    const [clients, setClients] = useState<{ id: string; company_name: string; phone?: string | null }[]>([]);
     const [loading, setLoading] = useState(true);
     const [showForm, setShowForm] = useState(false);
     const [saving, setSaving] = useState(false);
     const [editingId, setEditingId] = useState<string | null>(null);
     const [form, setForm] = useState<Omit<AforoRecord, 'id'>>(EMPTY_FORM);
     const [measurements, setMeasurements] = useState<AforoMeasurement[]>(makeEmptyMeasurements(24));
+    const [points, setPoints] = useState<PointDraft[]>([]);
 
     const fetchData = useCallback(async () => {
         setLoading(true);
         const [recRes, cliRes] = await Promise.all([
-            supabase.from('aforo_records').select('*, client:clients(id, company_name), measurements:aforo_measurements(*)').order('created_at', { ascending: false }),
-            supabase.from('clients').select('id, company_name').order('company_name'),
+            supabase.from('aforo_records').select('*, client:clients(id, company_name, phone), measurements:aforo_measurements(*)').order('created_at', { ascending: false }),
+            supabase.from('clients').select('id, company_name, phone').order('company_name'),
         ]);
         setRecords((recRes.data as AforoRecord[]) || []);
         setClients(cliRes.data || []);
@@ -130,7 +162,13 @@ export default function AforoTab() {
         try {
             let recordId = editingId;
             const { created_by: _cb, client: _cl, measurements: _ms, ...cleanForm } = form as any;
-            const payload = { ...cleanForm, client_id: form.client_id || null };
+            const payload = {
+                ...cleanForm,
+                client_id: form.client_id || null,
+                stability_points: toStabilityPoints(points),
+                recommended_flow_lps: parseAforoNumber(form.recommended_flow_lps),
+                recommendations: form.recommendations || null,
+            };
 
             if (editingId) {
                 const { error } = await supabase.from('aforo_records').update(payload).eq('id', editingId);
@@ -158,6 +196,7 @@ export default function AforoTab() {
             setEditingId(null);
             setForm(EMPTY_FORM);
             setMeasurements(makeEmptyMeasurements(24));
+            setPoints([]);
             fetchData();
         } catch (err: any) {
             alert('Error al guardar aforo: ' + err.message);
@@ -175,7 +214,14 @@ export default function AforoTab() {
 
     const handleEditClick = (rec: AforoRecord) => {
         setEditingId(rec.id);
-        setForm({ ...EMPTY_FORM, ...rec, client_id: rec.client_id || '' });
+        setForm({
+            ...EMPTY_FORM,
+            ...rec,
+            client_id: rec.client_id || '',
+            recommendations: rec.recommendations || '',
+            recommended_flow_lps: rec.recommended_flow_lps != null ? String(rec.recommended_flow_lps) : '',
+        });
+        setPoints(toPointDrafts(rec.stability_points));
         const rowCount = rec.duration_hours === 24 ? 24 : 48;
         const base = makeEmptyMeasurements(rowCount);
         if (rec.measurements) {
@@ -187,123 +233,46 @@ export default function AforoTab() {
         setShowForm(true);
     };
 
+    const getClientName = (rec: AforoRecord) =>
+        rec.client?.company_name || clients.find(c => c.id === rec.client_id)?.company_name || '';
+
     const handlePrint = (rec: AforoRecord) => {
-        const client = clients.find(c => c.id === rec.client_id);
-        const meas = rec.measurements || [];
-        meas.sort((a, b) => a.row_index - b.row_index);
-
-        const rows = meas.map(m => `
-            <tr>
-                <td>${m.day_label || ''}</td>
-                <td>${m.hour_label || ''}</td>
-                <td>${m.dynamic_level || ''}</td>
-                <td>${m.pump_rpm || ''}</td>
-                <td>${m.amp_reading || ''}</td>
-                <td>${m.flow_lps || ''}</td>
-                <td>${m.nozzle || ''}</td>
-                <td>${m.observations || ''}</td>
-            </tr>`).join('');
-
-        const pw = window.open('', '_blank');
-        if (!pw) return;
-        pw.document.write(`<!DOCTYPE html><html><head>
-<meta charset="UTF-8"/>
-<title>Aforo ${rec.folio || rec.id}</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: Arial, sans-serif; font-size: 10px; color: #000; padding: 15px; }
-  h1 { font-size: 14px; text-align: center; margin-bottom: 2px; }
-  h2 { font-size: 11px; background: #1e40af; color: #fff; padding: 3px 8px; margin: 10px 0 5px; text-transform: uppercase; }
-  .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; border-bottom: 2px solid #1e40af; padding-bottom: 8px; }
-  .company { font-weight: bold; font-size: 12px; color: #1e40af; }
-  .folio { font-size: 16px; font-weight: bold; color: #1e40af; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; }
-  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 16px; }
-  .field { margin-bottom: 3px; }
-  .field label { font-weight: bold; font-size: 8px; text-transform: uppercase; color: #555; display: block; }
-  .field span { border-bottom: 1px solid #aaa; display: block; min-height: 16px; padding: 1px 2px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  th { background: #1e40af; color: #fff; padding: 4px 6px; font-size: 9px; text-align: center; }
-  td { border: 1px solid #ccc; padding: 3px 5px; text-align: center; min-height: 18px; font-size: 9px; }
-  tr:nth-child(even) td { background: #f0f4ff; }
-  .sign-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; margin-top: 30px; text-align: center; }
-  .sign-row div { border-top: 1px solid #000; padding-top: 3px; }
-  @media print { button { display: none; } }
-</style>
-</head><body>
-<div class="header">
-  <div style="display:flex;align-items:center;gap:10px">
-    <img src="${window.location.origin}/logo.png" style="height:45px;" />
-    <div>
-      <div class="company">NÚCLEO DE INGENIERÍA HIDRÁULICA Y ELÉCTRICA</div>
-      <div style="font-size:7px;color:#555;max-width:300px;">Equipamiento y rehabilitación de pozos profundos, instalaciones eléctricas en media tensión y baja tensión, mantenimiento hidráulico y eléctrico, asesoría de proyectos hidráulicos y eléctricos, aforos, videograbación de pozos, reparación de equipos de bombeo y variadores, maniobras.</div>
-    </div>
-  </div>
-  <div style="text-align:right">
-    <div class="folio">${rec.folio || ''}</div>
-    <div style="font-size:9px;font-weight:bold;color:#555;">FORMATO DE AFORO — ${rec.duration_hours}H</div>
-    <div style="font-size:8px;color:#555;">341.137.8262 · 341.137.3268</div>
-  </div>
-</div>
-
-<div class="grid3" style="margin-bottom:8px;">
-  <div class="field"><label>Cliente</label><span>${client?.company_name || ''}</span></div>
-  <div class="field"><label>Lugar / Pozo</label><span>${rec.location || ''}</span></div>
-  <div class="field"><label>Perforó</label><span>${rec.drilled_by || ''}</span></div>
-</div>
-<div class="grid3" style="margin-bottom:10px;">
-  <div class="field"><label>Fecha y Hora de Inicio</label><span>${rec.start_datetime ? new Date(rec.start_datetime).toLocaleString('es-MX') : ''}</span></div>
-  <div class="field"><label>Fórmula de Gasto</label><span>${rec.aforo_formula || ''}</span></div>
-  <div class="field" style="grid-column: span 2;"><label>Observaciones (Aforo)</label><span>${rec.observations || ''}</span></div>
-</div>
-
-<div class="grid2">
-  <div>
-    <h2>Características del Equipo</h2>
-    <div class="grid2">
-      <div class="field"><label>Bomba</label><span>${rec.pump_brand || ''}</span></div>
-      <div class="field"><label>Marca</label><span>${rec.pump_brand || ''}</span></div>
-      <div class="field"><label>Diámetro</label><span>${rec.pump_diameter || ''}</span></div>
-      <div class="field"><label>Modelo Impulsores</label><span>${rec.impeller_model || ''}</span></div>
-      <div class="field"><label>Tubo Succión</label><span>${rec.suction_pipe || ''}</span></div>
-      <div class="field"><label>Long. Total Columna</label><span>${rec.total_column_length || ''}</span></div>
-      <div class="field"><label>Motor</label><span>${rec.motor_info || ''}</span></div>
-      <div class="field"><label>Método de Aforo</label><span>${rec.flow_method || ''}</span></div>
-    </div>
-  </div>
-  <div>
-    <h2>Características del PC</h2>
-    <div class="grid2">
-      <div class="field"><label>Profundidad Total</label><span>${rec.well_total_depth || ''}</span></div>
-      <div class="field"><label>Diámetro del Tubo</label><span>${rec.well_pipe_diameter || ''}</span></div>
-      <div class="field"><label>Long. Tubo Liso</label><span>${rec.well_pipe_use_length || ''}</span></div>
-      <div class="field"><label>Long. de Ademe</label><span>${rec.well_ademe_length || ''}</span></div>
-      <div class="field"><label>Long. Tubo Ranurado</label><span>${rec.well_annular_length || ''}</span></div>
-      <div class="field"><label>Long. Filtro de Grava</label><span>${rec.well_gravel_filter_length || ''}</span></div>
-      <div class="field"><label>Diám. Filtro Cementación</label><span>${rec.well_cement_diameter || ''}</span></div>
-      <div class="field"><label>Nivel Hidrostático</label><span>${rec.hydrostatic_level || ''}</span></div>
-    </div>
-  </div>
-</div>
-
-<h2>Inicia Aforo — Tabla de Mediciones (${rec.duration_hours} horas)</h2>
-<table>
-  <thead>
-    <tr>
-      <th>Día</th><th>Hora</th><th>Dinámico</th><th>Velocidad Bomba<br/>R.P.M.</th>
-      <th>Lectura<br/>Amp.</th><th>Gasto<br/>L.P.S.</th><th>Boquilla</th><th>Observaciones</th>
-    </tr>
-  </thead>
-  <tbody>${rows || '<tr><td colspan="8" style="text-align:center;color:#aaa;">Sin mediciones</td></tr>'}</tbody>
-</table>
-
-<div class="sign-row">
-  <div>Encargado</div><div>Revisó</div><div>Autorizó / Cliente</div>
-</div>
-<script>window.onload=()=>window.print();</script>
-</body></html>`);
-        pw.document.close();
+        openAforoReport(rec, getClientName(rec));
     };
+
+    const handleCopyLink = async (rec: AforoRecord) => {
+        if (!rec.client_id) { alert('Asigna un cliente al aforo para generar su liga.'); return; }
+        const link = getClientPortalAforoLink(rec.client_id);
+        try {
+            await navigator.clipboard.writeText(link);
+            alert(`Liga del portal del cliente copiada:\n${link}`);
+        } catch {
+            window.prompt('Copia la liga del portal del cliente:', link);
+        }
+    };
+
+    const getWhatsAppLink = (rec: AforoRecord) => {
+        const phone = rec.client?.phone || clients.find(c => c.id === rec.client_id)?.phone;
+        if (!rec.client_id || !phone) return null;
+        const msg = `Hola ${getClientName(rec)}, le compartimos el reporte de aforo${rec.location ? ` del pozo ${rec.location}` : ''}${rec.folio ? ` (${rec.folio})` : ''}. Puede consultarlo y descargarlo en su portal de cliente: ${getClientPortalAforoLink(rec.client_id)}`;
+        return `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`;
+    };
+
+    const handleSuggestPoints = () => {
+        const suggested = suggestStabilityPoints(measurements);
+        if (suggested.length === 0) {
+            alert('No se encontraron lecturas estables (mismo nivel dinámico y caudal en al menos dos lecturas seguidas). Agrega los puntos manualmente.');
+            return;
+        }
+        if (points.some(p => p.level_m || p.flow_lps) && !window.confirm('¿Reemplazar los puntos capturados por los sugeridos desde las lecturas?')) return;
+        setPoints(toPointDrafts(suggested));
+    };
+
+    const updatePoint = (index: number, key: keyof PointDraft, value: string) => {
+        setPoints(prev => prev.map((p, i) => i === index ? { ...p, [key]: value } : p));
+    };
+
+    const curvePreview = buildAforoCurveSvg(toStabilityPoints(points), { recommendedFlow: parseAforoNumber(form.recommended_flow_lps) });
 
     const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-slate-700 dark:bg-slate-900 dark:text-white";
     const labelClass = "mb-1 block text-xs font-semibold text-slate-500 uppercase tracking-wider";
@@ -318,8 +287,9 @@ export default function AforoTab() {
                 </div>
                 <button onClick={() => { 
                     setForm({ ...EMPTY_FORM, folio: `No. ${(records.length + 1).toString().padStart(4, '0')}` }); 
-                    setMeasurements(makeEmptyMeasurements(24)); 
-                    setEditingId(null); 
+                    setMeasurements(makeEmptyMeasurements(24));
+                    setPoints([]);
+                    setEditingId(null);
                     setShowForm(true); 
                 }}
                     className="flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white hover:bg-cyan-700">
@@ -338,7 +308,10 @@ export default function AforoTab() {
                 </div>
             ) : (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                    {records.map(rec => (
+                    {records.map(rec => {
+                        const waLink = getWhatsAppLink(rec);
+                        const recommendedFlow = parseAforoNumber(rec.recommended_flow_lps);
+                        return (
                         <div key={rec.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                             <div className="flex items-start justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
                                 <div>
@@ -352,9 +325,17 @@ export default function AforoTab() {
                                     <span className={`rounded-full px-3 py-1 text-xs font-bold ${rec.duration_hours === 48 ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>
                                         {rec.duration_hours}h
                                     </span>
-                                    <button onClick={() => handlePrint(rec)} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-600" title="Imprimir">
-                                        <span className="material-symbols-outlined text-[18px]">print</span>
+                                    <button onClick={() => handlePrint(rec)} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-600" title="Reporte de aforo (PDF)">
+                                        <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
                                     </button>
+                                    <button onClick={() => handleCopyLink(rec)} className="rounded-lg p-1.5 text-slate-400 hover:bg-sky-50 hover:text-sky-600" title="Copiar liga del portal del cliente">
+                                        <span className="material-symbols-outlined text-[18px]">link</span>
+                                    </button>
+                                    {waLink && (
+                                        <a href={waLink} target="_blank" rel="noreferrer" className="rounded-lg p-1.5 text-slate-400 hover:bg-green-50 hover:text-green-600" title="Enviar al cliente por WhatsApp">
+                                            <span className="material-symbols-outlined text-[18px]">send</span>
+                                        </a>
+                                    )}
                                     <button onClick={() => handleEditClick(rec)} className="rounded-lg p-1.5 text-slate-400 hover:bg-primary/10 hover:text-primary" title="Editar">
                                         <span className="material-symbols-outlined text-[18px]">edit</span>
                                     </button>
@@ -367,9 +348,12 @@ export default function AforoTab() {
                                 <div><p className="text-slate-400">Perforó</p><p className="font-medium text-slate-700 dark:text-slate-300">{rec.drilled_by || '-'}</p></div>
                                 <div><p className="text-slate-400">Mediciones</p><p className="font-medium text-slate-700 dark:text-slate-300">{rec.measurements?.length || 0} filas</p></div>
                                 <div><p className="text-slate-400">Inicio</p><p className="font-medium text-slate-700 dark:text-slate-300">{rec.start_datetime ? new Date(rec.start_datetime).toLocaleDateString('es-MX') : '-'}</p></div>
+                                <div><p className="text-slate-400">Puntos de curva</p><p className="font-medium text-slate-700 dark:text-slate-300">{rec.stability_points?.length || 0}</p></div>
+                                <div className="col-span-2"><p className="text-slate-400">Gasto recomendado</p><p className="font-semibold text-amber-600">{recommendedFlow !== null ? `${formatAforoNumber(recommendedFlow)} L/s` : '-'}</p></div>
                             </div>
                         </div>
-                    ))}
+                        );
+                    })}
                 </div>
             )}
 
@@ -412,10 +396,6 @@ export default function AforoTab() {
                                 <div><label className={labelClass}>Perforó</label><input type="text" value={form.drilled_by || ''} onChange={e => setForm(f => ({ ...f, drilled_by: e.target.value }))} className={inputClass} /></div>
                                 <div><label className={labelClass}>Fecha y Hora de Inicio</label><input type="datetime-local" value={form.start_datetime || ''} onChange={e => setForm(f => ({ ...f, start_datetime: e.target.value }))} className={inputClass} /></div>
                                 <div><label className={labelClass}>Fórmula de Gasto</label><input type="text" value={form.aforo_formula || ''} onChange={e => setForm(f => ({ ...f, aforo_formula: e.target.value }))} className={inputClass} placeholder="Q = A x V" /></div>
-                                <div className="sm:col-span-4 mt-2">
-                                    <label className={labelClass}>Observaciones (Generales del Aforo)</label>
-                                    <textarea value={form.observations || ''} onChange={e => setForm(f => ({ ...f, observations: e.target.value }))} className={inputClass} rows={2}></textarea>
-                                </div>
                             </div>
 
                             {/* Two column: Equipo / PC */}
@@ -504,6 +484,84 @@ export default function AforoTab() {
                                         </tbody>
                                     </table>
                                 </div>
+                            </div>
+
+                            {/* Curva de aforo: puntos de estabilidad, gráfica, análisis y recomendaciones */}
+                            <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                                        <span className="material-symbols-outlined text-cyan-600 text-[18px]">show_chart</span>
+                                        Curva de Aforo — Puntos de Estabilidad
+                                    </h3>
+                                    <div className="flex gap-2">
+                                        <button type="button" onClick={handleSuggestPoints} className="flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-900/20 dark:text-cyan-400">
+                                            <span className="material-symbols-outlined text-[16px]">auto_awesome</span>Sugerir desde lecturas
+                                        </button>
+                                        <button type="button" onClick={() => setPoints(prev => [...prev, { level_m: '', flow_lps: '', speed: '' }])} className="flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
+                                            <span className="material-symbols-outlined text-[16px]">add</span>Agregar punto
+                                        </button>
+                                    </div>
+                                </div>
+                                <p className="mb-3 text-xs text-slate-500">Registra el nivel dinámico y el caudal donde el pozo se estabilizó. Estos puntos forman la curva del reporte.</p>
+
+                                <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+                                    <div className="lg:col-span-2">
+                                        <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+                                            <table className="w-full text-sm">
+                                                <thead>
+                                                    <tr className="bg-cyan-700 text-white text-[11px]">
+                                                        <th className="px-2 py-2 w-8">#</th>
+                                                        <th className="px-2 py-2">Metros (N.D.)</th>
+                                                        <th className="px-2 py-2">Litros/seg</th>
+                                                        <th className="px-2 py-2">Hz / RPM</th>
+                                                        <th className="px-2 py-2 w-8"></th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {points.length === 0 ? (
+                                                        <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">Sin puntos. Agrégalos o súgerelos desde las lecturas.</td></tr>
+                                                    ) : points.map((p, i) => (
+                                                        <tr key={i} className={i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
+                                                            <td className="px-2 py-1 text-center text-xs text-slate-400">{i + 1}</td>
+                                                            <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input inputMode="decimal" value={p.level_m} onChange={e => updatePoint(i, 'level_m', e.target.value)} className={tdInput} placeholder="111" /></td>
+                                                            <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input inputMode="decimal" value={p.flow_lps} onChange={e => updatePoint(i, 'flow_lps', e.target.value)} className={tdInput} placeholder="8" /></td>
+                                                            <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input value={p.speed} onChange={e => updatePoint(i, 'speed', e.target.value)} className={tdInput} placeholder="45 Hz" /></td>
+                                                            <td className="px-1 text-center">
+                                                                <button type="button" onClick={() => setPoints(prev => prev.filter((_, idx) => idx !== i))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-500" title="Quitar punto">
+                                                                    <span className="material-symbols-outlined text-[16px]">close</span>
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        <div className="mt-4">
+                                            <label className={labelClass}>Gasto de extracción recomendado (L/s)</label>
+                                            <input inputMode="decimal" value={form.recommended_flow_lps ?? ''} onChange={e => setForm(f => ({ ...f, recommended_flow_lps: e.target.value }))} className={inputClass} placeholder="Ej. 8" />
+                                        </div>
+                                    </div>
+                                    <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-700">
+                                        <p className="mb-1 text-center text-xs font-bold uppercase tracking-wider text-slate-500">Vista previa de la curva</p>
+                                        {curvePreview ? (
+                                            <div dangerouslySetInnerHTML={{ __html: curvePreview }} />
+                                        ) : (
+                                            <div className="flex h-48 items-center justify-center text-xs text-slate-400">Captura al menos un punto con metros y litros para ver la curva.</div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                    <div>
+                                        <label className={labelClass}>Análisis hidráulico / Observaciones</label>
+                                        <textarea value={form.observations || ''} onChange={e => setForm(f => ({ ...f, observations: e.target.value }))} className={inputClass} rows={6} placeholder="Comportamiento del pozo durante el aforo, frecuencias, abatimiento del nivel dinámico..."></textarea>
+                                    </div>
+                                    <div>
+                                        <label className={labelClass}>Recomendaciones</label>
+                                        <textarea value={form.recommendations || ''} onChange={e => setForm(f => ({ ...f, recommendations: e.target.value }))} className={inputClass} rows={6} placeholder="Tasa de extracción recomendada y motivo, cuidados del equipo..."></textarea>
+                                    </div>
+                                </div>
+                                <p className="mt-2 text-xs text-slate-400">El análisis y las recomendaciones aparecen en el reporte y en el portal del cliente.</p>
                             </div>
 
                             <div className="mt-6 flex justify-end gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">

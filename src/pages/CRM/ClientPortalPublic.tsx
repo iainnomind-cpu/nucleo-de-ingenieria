@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { PhotoGallery } from '../../components/PhotoUploader';
 import { 
     EQUIPMENT_TYPE_ICONS, 
     EQUIPMENT_TYPE_LABELS 
 } from '../../types/maintenance';
+import { buildAforoCurveSvg, getValidStabilityPoints, openAforoReport, parseAforoNumber, formatAforoNumber } from '../../lib/aforoReport';
 
 type PortalTab = 'equipos' | 'videos' | 'arranque' | 'instalaciones' | 'desinstalaciones' | 'cuadros' | 'aforos';
 
@@ -116,6 +117,8 @@ function ClientFormatHeader({
 
 export default function ClientPortalPublic() {
     const { clientId } = useParams<{ clientId: string }>();
+    const [searchParams] = useSearchParams();
+    const requestedTab = searchParams.get('tab') as PortalTab | null;
     
     const [client, setClient] = useState<any>(null);
     const [equipments, setEquipments] = useState<any[]>([]);
@@ -165,7 +168,13 @@ export default function ClientPortalPublic() {
         setPanels(pRes.data || []);
         setAforos(aRes.data || []);
         
-        if (eqRes.data?.length) setTab('equipos');
+        // Liga directa a una sección (ej. ?tab=aforos desde el envío del reporte)
+        const dataByTab: Record<PortalTab, unknown[] | null> = {
+            equipos: eqRes.data, videos: vRes.data, arranque: sRes.data, instalaciones: iRes.data,
+            desinstalaciones: uRes.data, cuadros: pRes.data, aforos: aRes.data,
+        };
+        if (requestedTab && dataByTab[requestedTab]?.length) setTab(requestedTab);
+        else if (eqRes.data?.length) setTab('equipos');
         else if (vRes.data?.length) setTab('videos');
         else if (sRes.data?.length) setTab('arranque');
         else if (iRes.data?.length) setTab('instalaciones');
@@ -174,7 +183,7 @@ export default function ClientPortalPublic() {
         else if (aRes.data?.length) setTab('aforos');
 
         setLoading(false);
-    }, [clientId]);
+    }, [clientId, requestedTab]);
 
     useEffect(() => { fetchData(); }, [fetchData]);
     const openPrintWindow = (title: string, folio: string, date: string, loc: string, bodyContent: string) => {
@@ -377,27 +386,7 @@ export default function ClientPortalPublic() {
     };
 
     const handlePrintAforo = (a: any) => {
-        let rowsHtml = '';
-        if (a.measurements && a.measurements.length > 0) {
-            const sorted = [...a.measurements].sort((x: any, y: any) => (x.row_index || 0) - (y.row_index || 0));
-            rowsHtml = `
-            <div class="section-title">Lecturas de Aforo</div>
-            <table>
-              <thead><tr><th>Día</th><th>Hora</th><th>N.D. (m)</th><th>Caudal (LPS)</th><th>Observaciones</th></tr></thead>
-              <tbody>
-                ${sorted.map(m => `<tr><td>${m.day_label || '-'}</td><td>${m.hour_label || '-'}</td><td>${m.dynamic_level || '-'}</td><td>${m.flow_lps || '-'}</td><td>${m.observations || '-'}</td></tr>`).join('')}
-              </tbody>
-            </table>`;
-        }
-        const body = `
-          <div class="grid-2">
-            <div class="field"><div class="field-label">Duración Aforo</div><div class="field-value">${a.duration_hours || '-'} Horas</div></div>
-            <div class="field"><div class="field-label">Técnico</div><div class="field-value">${a.technician || '-'}</div></div>
-          </div>
-          ${rowsHtml}
-          ${a.observations ? `<div class="obs"><strong>Observaciones:</strong><br/>${a.observations.replace(/\n/g, '<br/>')}</div>` : ''}
-        `;
-        openPrintWindow(`AFORO DE POZO (${a.duration_hours || ''}H)`, a.folio, a.created_at ? new Date(a.created_at).toLocaleDateString() : '', a.location, body);
+        openAforoReport(a, client?.company_name);
     };
 
     const handlePrintVideo = (v: any) => {
@@ -876,18 +865,56 @@ export default function ClientPortalPublic() {
                 {/* TAB CONTENT: Aforos */}
                 {tab === 'aforos' && (
                     <div className="space-y-4 animate-in fade-in duration-500">
-                        {aforos.map(a => (
+                        {aforos.map(a => {
+                            const curvePoints = getValidStabilityPoints(a.stability_points);
+                            const recommendedFlow = parseAforoNumber(a.recommended_flow_lps);
+                            const curveSvg = buildAforoCurveSvg(a.stability_points, { recommendedFlow });
+                            return (
                             <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                                 <ClientFormatHeader
-                                    title={`FORMATO DE AFORO (${a.duration_hours || ''}H)`}
+                                    title={`REPORTE DE AFORO (${a.duration_hours || ''}H)`}
                                     folio={a.folio}
-                                    date={a.created_at ? new Date(a.created_at).toLocaleDateString('es-MX') : ''}
+                                    date={a.start_datetime ? new Date(a.start_datetime).toLocaleDateString('es-MX') : a.created_at ? new Date(a.created_at).toLocaleDateString('es-MX') : ''}
                                     clientName={client.company_name}
                                     location={a.location || client.address}
                                     technician={a.technician}
                                     onPrint={() => handlePrintAforo(a)}
                                 />
-                                
+
+                                <div className="mb-4 flex justify-end">
+                                    <button type="button" onClick={() => handlePrintAforo(a)} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-sky-700">
+                                        <span className="material-symbols-outlined text-[16px]">picture_as_pdf</span> Descargar reporte de aforo
+                                    </button>
+                                </div>
+
+                                {/* Curva de aforo */}
+                                {curvePoints.length > 0 && (
+                                    <div className="mb-4">
+                                        <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Curva de Aforo — Puntos de Estabilidad</h4>
+                                        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                                            <div className="overflow-hidden rounded-lg border border-slate-200 self-start">
+                                                <table className="w-full text-sm text-center">
+                                                    <thead className="bg-sky-800 text-xs uppercase text-white">
+                                                        <tr><th className="px-3 py-2">Metros</th><th className="px-3 py-2">L/s</th><th className="px-3 py-2">Hz / RPM</th></tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {curvePoints.map((p, i) => (
+                                                            <tr key={i} className="border-b border-slate-100 last:border-0">
+                                                                <td className="px-3 py-2 font-semibold text-slate-800">{formatAforoNumber(p.level_m)}</td>
+                                                                <td className="px-3 py-2 font-semibold text-sky-700">{formatAforoNumber(p.flow_lps)}</td>
+                                                                <td className="px-3 py-2 text-slate-500">{p.speed || '—'}</td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                            <div className="md:col-span-2 rounded-lg border border-slate-200 p-2" dangerouslySetInnerHTML={{ __html: curveSvg }} />
+                                        </div>
+                                    </div>
+                                )}
+
+                                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Lecturas del Aforo</h4>
+
                                 {a.measurements && a.measurements.length > 0 ? (
                                     <div className="overflow-x-auto rounded-lg border border-slate-200">
                                         <table className="w-full text-left text-sm text-slate-600">
@@ -923,15 +950,25 @@ export default function ClientPortalPublic() {
                                     <p className="text-sm text-slate-500">Sin lecturas registradas.</p>
                                 )}
 
-                                {/* Observaciones */}
+                                {/* Análisis hidráulico / Observaciones */}
                                 {a.observations && (
-                                    <div className="text-sm text-slate-700 mt-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
-                                        <strong className="text-amber-800">Observaciones:</strong>
+                                    <div className="text-sm text-slate-700 mt-4 rounded-lg bg-slate-50 border border-slate-200 p-3">
+                                        <strong className="text-slate-800">Análisis hidráulico / Observaciones:</strong>
                                         <p className="mt-1 whitespace-pre-line">{a.observations}</p>
                                     </div>
                                 )}
+
+                                {/* Recomendaciones */}
+                                {(a.recommendations || recommendedFlow !== null) && (
+                                    <div className="text-sm text-slate-700 mt-4 rounded-lg bg-amber-50 border border-amber-100 p-3">
+                                        <strong className="text-amber-800">Recomendaciones:</strong>
+                                        {recommendedFlow !== null && <p className="mt-1 font-bold text-amber-700">Tasa de extracción recomendada: {formatAforoNumber(recommendedFlow)} L/s</p>}
+                                        {a.recommendations && <p className="mt-1 whitespace-pre-line">{a.recommendations}</p>}
+                                    </div>
+                                )}
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 )}
             </div>
