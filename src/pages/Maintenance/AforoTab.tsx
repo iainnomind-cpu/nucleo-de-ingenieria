@@ -90,6 +90,21 @@ const EMPTY_FORM: Omit<AforoRecord, 'id'> = {
     recommended_flow_lps: '',
 };
 
+// El campo datetime-local usa "YYYY-MM-DDTHH:mm" en hora local; la BD guarda timestamp con zona horaria
+function isoToLocalInput(value?: string | null): string {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function localInputToIso(value?: string | null): string | null {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function toPointDrafts(points: AforoStabilityPoint[] | null | undefined): PointDraft[] {
     return (points || []).map(p => ({
         level_m: p.level_m != null ? String(p.level_m) : '',
@@ -165,6 +180,7 @@ export default function AforoTab() {
             const payload = {
                 ...cleanForm,
                 client_id: form.client_id || null,
+                start_datetime: localInputToIso(form.start_datetime),
                 stability_points: toStabilityPoints(points),
                 recommended_flow_lps: parseAforoNumber(form.recommended_flow_lps),
                 recommendations: form.recommendations || null,
@@ -218,6 +234,7 @@ export default function AforoTab() {
             ...EMPTY_FORM,
             ...rec,
             client_id: rec.client_id || '',
+            start_datetime: isoToLocalInput(rec.start_datetime),
             recommendations: rec.recommendations || '',
             recommended_flow_lps: rec.recommended_flow_lps != null ? String(rec.recommended_flow_lps) : '',
         });
