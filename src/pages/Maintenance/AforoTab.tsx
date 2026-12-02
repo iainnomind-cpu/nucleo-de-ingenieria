@@ -292,7 +292,7 @@ export default function AforoTab() {
         setPoints(prev => prev.map((p, i) => i === index ? { ...p, [key]: value } : p));
     };
 
-    const curvePreview = buildAforoCurveSvg(toStabilityPoints(points), { recommendedFlow: parseAforoNumber(form.recommended_flow_lps) });
+    const curvePreview = buildAforoCurveSvg(toStabilityPoints(points), { recommendedFlow: parseAforoNumber(form.recommended_flow_lps), staticLevel: form.hydrostatic_level });
 
     const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-slate-700 dark:bg-slate-900 dark:text-white";
     const labelClass = "mb-1 block text-xs font-semibold text-slate-500 uppercase tracking-wider";
@@ -488,7 +488,7 @@ export default function AforoTab() {
                                         </button>
                                     </div>
                                 </div>
-                                <p className="mb-3 text-xs text-slate-500">Registra el nivel dinámico y el caudal donde el pozo se estabilizó. Estos puntos forman la curva del reporte.</p>
+                                <p className="mb-3 text-xs text-slate-500">Registra el nivel dinámico y el caudal donde el pozo se estabilizó. Estos puntos forman la curva del reporte. El nivel estático se toma de "Nivel Hidrostático" en las características del pozo{parseAforoNumber(form.hydrostatic_level) !== null ? ` (${formatAforoNumber(parseAforoNumber(form.hydrostatic_level))} m)` : ', que aún está vacío'}.</p>
 
                                 <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
                                     <div className="lg:col-span-2">

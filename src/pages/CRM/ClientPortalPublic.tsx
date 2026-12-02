@@ -868,7 +868,7 @@ export default function ClientPortalPublic() {
                         {aforos.map(a => {
                             const curvePoints = getValidStabilityPoints(a.stability_points);
                             const recommendedFlow = parseAforoNumber(a.recommended_flow_lps);
-                            const curveSvg = buildAforoCurveSvg(a.stability_points, { recommendedFlow });
+                            const curveSvg = buildAforoCurveSvg(a.stability_points, { recommendedFlow, staticLevel: a.hydrostatic_level });
                             return (
                             <div key={a.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                                 <ClientFormatHeader

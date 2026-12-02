@@ -182,7 +182,7 @@ let svgCounter = 0;
 /** Gráfica de la curva de aforo: nivel dinámico (m) contra caudal (L/s) */
 export function buildAforoCurveSvg(
     rawPoints: AforoStabilityPoint[] | null | undefined,
-    options: { recommendedFlow?: number | null; width?: number; height?: number } = {},
+    options: { recommendedFlow?: number | null; staticLevel?: number | string | null; width?: number; height?: number } = {},
 ): string {
     const points = getValidStabilityPoints(rawPoints);
     if (points.length === 0) return '';
@@ -193,12 +193,14 @@ export function buildAforoCurveSvg(
     const plotW = width - margin.left - margin.right;
     const plotH = height - margin.top - margin.bottom;
     const recommended = parseAforoNumber(options.recommendedFlow);
+    const staticLevel = parseAforoNumber(options.staticLevel);
     const gradientId = `aforoArea${++svgCounter}`;
 
     const xs = points.map(p => p.level_m);
     const ys = points.map(p => p.flow_lps);
     const yValues = recommended !== null ? [...ys, recommended] : ys;
-    const xDomain = niceDomain(Math.min(...xs), Math.max(...xs), 6, 2);
+    const xValues = staticLevel !== null ? [...xs, staticLevel] : xs;
+    const xDomain = niceDomain(Math.min(...xValues), Math.max(...xValues), 6, 2);
     const yDomain = niceDomain(Math.min(...yValues), Math.max(...yValues), 5, 1);
 
     const sx = (v: number) => margin.left + ((v - xDomain.start) / (xDomain.end - xDomain.start)) * plotW;
@@ -221,6 +223,18 @@ export function buildAforoCurveSvg(
         ? `<line x1="${margin.left}" y1="${sy(recommended).toFixed(1)}" x2="${margin.left + plotW}" y2="${sy(recommended).toFixed(1)}" stroke="${BRAND.accent}" stroke-width="1.5" stroke-dasharray="6 4"/>
            <text x="${margin.left + plotW - 4}" y="${(sy(recommended) - 6).toFixed(1)}" text-anchor="end" font-size="11" font-weight="700" fill="#b45309">Recomendado: ${formatAforoNumber(recommended)} L/s</text>`
         : '';
+
+    // Nivel estático: línea vertical (profundidad del agua con el pozo en reposo)
+    let staticLine = '';
+    if (staticLevel !== null) {
+        const x = sx(staticLevel);
+        const label = `Nivel estático: ${formatAforoNumber(staticLevel)} m`;
+        const labelW = label.length * 6.2 + 14;
+        const lx = Math.min(Math.max(x - labelW / 2, margin.left + 2), margin.left + plotW - labelW - 2);
+        staticLine = `<line x1="${x.toFixed(1)}" y1="${margin.top}" x2="${x.toFixed(1)}" y2="${bottom}" stroke="#0d9488" stroke-width="2" stroke-dasharray="6 4"/>
+            <rect x="${lx.toFixed(1)}" y="${margin.top + 4}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="#ccfbf1" stroke="#0d9488" stroke-width="1"/>
+            <text x="${(lx + labelW / 2).toFixed(1)}" y="${margin.top + 18}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f766e">${esc(label)}</text>`;
+    }
 
     const markers = points.map(p => {
         const cx = sx(p.level_m);
@@ -249,6 +263,7 @@ export function buildAforoCurveSvg(
         ${areaPath ? `<path d="${areaPath}" fill="url(#${gradientId})"/>` : ''}
         ${linePath ? `<path d="${linePath}" fill="none" stroke="${BRAND.primaryDark}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
         ${recommendedLine}
+        ${staticLine}
         ${markers}
         <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Nivel dinámico (m)</text>
         <text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Caudal (L/s)</text>
@@ -277,7 +292,8 @@ function pageHeader(title: string, folio?: string | null) {
 export function buildAforoReportHtml(rec: AforoReportData, clientName?: string | null): string {
     const points = getValidStabilityPoints(rec.stability_points);
     const recommended = parseAforoNumber(rec.recommended_flow_lps);
-    const curveSvg = buildAforoCurveSvg(rec.stability_points, { recommendedFlow: recommended });
+    const staticLevel = parseAforoNumber(rec.hydrostatic_level);
+    const curveSvg = buildAforoCurveSvg(rec.stability_points, { recommendedFlow: recommended, staticLevel });
     const measurements = [...(rec.measurements || [])].sort((a, b) => (a.row_index || 0) - (b.row_index || 0));
     const reportDate = formatDate(rec.start_datetime || rec.created_at);
     const duration = rec.duration_hours ? `${rec.duration_hours} horas` : '';
@@ -290,7 +306,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
         <td class="left">${esc(m.observations)}</td></tr>`).join('');
 
     const pointsRows = points.map((p, i) => `<tr>
-        <td>${i + 1}</td><td><strong>${formatAforoNumber(p.level_m)}</strong></td><td><strong>${formatAforoNumber(p.flow_lps)}</strong></td><td>${esc(p.speed) || '—'}</td></tr>`).join('');
+        <td>${i + 1}</td><td><strong>${formatAforoNumber(p.level_m)}</strong></td><td><strong>${formatAforoNumber(p.flow_lps)}</strong></td><td>${esc(p.speed) || '—'}</td>${staticLevel !== null ? `<td>${formatAforoNumber(p.level_m - staticLevel)}</td>` : ''}</tr>`).join('');
 
     return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"/>
 <title>Reporte de Aforo ${esc(rec.folio || '')} ${esc(rec.location || '')}</title>
@@ -384,6 +400,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
       </div>
       ${points.length || recommended !== null ? `<div class="cover-highlight">
         ${maxFlow !== null ? `<div class="stat"><div class="k">Caudal máximo estable</div><div class="v">${formatAforoNumber(maxFlow)} L/s</div></div>` : ''}
+        ${staticLevel !== null ? `<div class="stat"><div class="k">Nivel estático</div><div class="v">${formatAforoNumber(staticLevel)} m</div></div>` : ''}
         ${maxLevel !== null ? `<div class="stat"><div class="k">Nivel dinámico máximo</div><div class="v">${formatAforoNumber(maxLevel)} m</div></div>` : ''}
         ${recommended !== null ? `<div class="stat rec"><div class="k">Gasto recomendado</div><div class="v">${formatAforoNumber(recommended)} L/s</div></div>` : ''}
       </div>` : ''}
@@ -443,7 +460,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
   <h2>Puntos de estabilidad y curva de comportamiento hidráulico</h2>
   ${points.length ? `<div class="curve-layout">
     <table>
-      <thead><tr><th>#</th><th>Metros</th><th>L/s</th><th>Hz / RPM</th></tr></thead>
+      <thead><tr><th>#</th><th>Metros</th><th>L/s</th><th>Hz / RPM</th>${staticLevel !== null ? '<th>Abatimiento (m)</th>' : ''}</tr></thead>
       <tbody>${pointsRows}</tbody>
     </table>
     <div class="chart-box"><div class="chart-title">Curva de comportamiento hidráulico</div>${curveSvg}</div>
