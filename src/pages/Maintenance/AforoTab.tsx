@@ -212,7 +212,7 @@ export default function AforoTab() {
         fetchData();
     };
 
-    const handleEditClick = (rec: AforoRecord) => {
+    const handleEditClick = (rec: AforoRecord, goToCurve = false) => {
         setEditingId(rec.id);
         setForm({
             ...EMPTY_FORM,
@@ -231,6 +231,9 @@ export default function AforoTab() {
         }
         setMeasurements(base);
         setShowForm(true);
+        if (goToCurve) {
+            setTimeout(() => document.getElementById('aforo-curve-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+        }
     };
 
     const getClientName = (rec: AforoRecord) =>
@@ -325,6 +328,9 @@ export default function AforoTab() {
                                     <span className={`rounded-full px-3 py-1 text-xs font-bold ${rec.duration_hours === 48 ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>
                                         {rec.duration_hours}h
                                     </span>
+                                    <button onClick={() => handleEditClick(rec, true)} className="flex items-center gap-1 rounded-lg bg-cyan-50 px-2 py-1 text-xs font-semibold text-cyan-700 hover:bg-cyan-100 dark:bg-cyan-900/20 dark:text-cyan-400" title="Capturar puntos de la curva de aforo">
+                                        <span className="material-symbols-outlined text-[16px]">show_chart</span>Curva
+                                    </button>
                                     <button onClick={() => handlePrint(rec)} className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-600" title="Reporte de aforo (PDF)">
                                         <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
                                     </button>
@@ -449,45 +455,8 @@ export default function AforoTab() {
                                 </div>
                             </div>
 
-                            {/* Tabla de mediciones */}
-                            <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
-                                <h3 className="mb-3 text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                                    <span className="material-symbols-outlined text-cyan-600 text-[18px]">table_chart</span>
-                                    Tabla de Mediciones — {form.duration_hours}h ({measurements.length} filas)
-                                </h3>
-                                <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                                    <table className="w-full min-w-[900px]">
-                                        <thead>
-                                            <tr className="bg-cyan-700 text-white text-[11px]">
-                                                <th className="px-2 py-2 text-center w-8">#</th>
-                                                <th className="px-2 py-2">Día</th>
-                                                <th className="px-2 py-2">Hora</th>
-                                                <th className="px-2 py-2">Dinámico</th>
-                                                <th className="px-2 py-2">Vel. Bomba R.P.M.</th>
-                                                <th className="px-2 py-2">Lectura Amp.</th>
-                                                <th className="px-2 py-2">Gasto L.P.S.</th>
-                                                <th className="px-2 py-2">Boquilla</th>
-                                                <th className="px-2 py-2">Observaciones</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {measurements.map((m, i) => (
-                                                <tr key={i} className={i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
-                                                    <td className="px-2 py-1 text-center text-xs text-slate-400">{i + 1}</td>
-                                                    {(['day_label', 'hour_label', 'dynamic_level', 'pump_rpm', 'amp_reading', 'flow_lps', 'nozzle', 'observations'] as const).map(field => (
-                                                        <td key={field} className="border-l border-slate-100 dark:border-slate-800 px-1 py-0.5">
-                                                            <input type="text" value={m[field] || ''} onChange={e => updateMeasurement(i, field, e.target.value)} className={tdInput} />
-                                                        </td>
-                                                    ))}
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-
                             {/* Curva de aforo: puntos de estabilidad, gráfica, análisis y recomendaciones */}
-                            <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
+                            <div id="aforo-curve-section" className="mt-6 rounded-xl border-2 border-cyan-200 bg-cyan-50/30 p-4 dark:border-cyan-900 dark:bg-cyan-950/10">
                                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                     <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
                                         <span className="material-symbols-outlined text-cyan-600 text-[18px]">show_chart</span>
@@ -562,6 +531,43 @@ export default function AforoTab() {
                                     </div>
                                 </div>
                                 <p className="mt-2 text-xs text-slate-400">El análisis y las recomendaciones aparecen en el reporte y en el portal del cliente.</p>
+                            </div>
+
+                            {/* Tabla de mediciones */}
+                            <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
+                                <h3 className="mb-3 text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                                    <span className="material-symbols-outlined text-cyan-600 text-[18px]">table_chart</span>
+                                    Tabla de Mediciones — {form.duration_hours}h ({measurements.length} filas)
+                                </h3>
+                                <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                                    <table className="w-full min-w-[900px]">
+                                        <thead>
+                                            <tr className="bg-cyan-700 text-white text-[11px]">
+                                                <th className="px-2 py-2 text-center w-8">#</th>
+                                                <th className="px-2 py-2">Día</th>
+                                                <th className="px-2 py-2">Hora</th>
+                                                <th className="px-2 py-2">Dinámico</th>
+                                                <th className="px-2 py-2">Vel. Bomba R.P.M.</th>
+                                                <th className="px-2 py-2">Lectura Amp.</th>
+                                                <th className="px-2 py-2">Gasto L.P.S.</th>
+                                                <th className="px-2 py-2">Boquilla</th>
+                                                <th className="px-2 py-2">Observaciones</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {measurements.map((m, i) => (
+                                                <tr key={i} className={i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
+                                                    <td className="px-2 py-1 text-center text-xs text-slate-400">{i + 1}</td>
+                                                    {(['day_label', 'hour_label', 'dynamic_level', 'pump_rpm', 'amp_reading', 'flow_lps', 'nozzle', 'observations'] as const).map(field => (
+                                                        <td key={field} className="border-l border-slate-100 dark:border-slate-800 px-1 py-0.5">
+                                                            <input type="text" value={m[field] || ''} onChange={e => updateMeasurement(i, field, e.target.value)} className={tdInput} />
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
                             </div>
 
                             <div className="mt-6 flex justify-end gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
