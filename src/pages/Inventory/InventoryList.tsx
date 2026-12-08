@@ -24,7 +24,14 @@ import {
     AREA_ICONS,
     AREA_COLORS,
     getAreaFromCode,
+    AforoEquipmentSpecs,
+    AforoEquipmentType,
+    AFORO_EQUIPMENT_TYPE_LABELS,
+    inferAforoEquipmentType,
+    summarizeAforoSpecs,
 } from '../../types/inventory';
+import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
+import { PhotoAttachment, normalizePhotos } from '../../types/photos';
 
 export default function InventoryList() {
     const navigate = useNavigate();
@@ -39,7 +46,11 @@ export default function InventoryList() {
     const [saving, setSaving] = useState(false);
     const [showMovement, setShowMovement] = useState<InventoryProduct | null>(null);
     const [suppliersDb, setSuppliersDb] = useState<{name: string}[]>([]);
-    const { hasPermission } = useAuth();
+    const { hasPermission, user } = useAuth();
+    const [specs, setSpecs] = useState<AforoEquipmentSpecs>({});
+    const [photos, setPhotos] = useState<PhotoAttachment[]>([]);
+    const [curvePhotos, setCurvePhotos] = useState<PhotoAttachment[]>([]);
+    const [viewingSpecs, setViewingSpecs] = useState<InventoryProduct | null>(null);
     const canDelete = hasPermission('inventory', 'delete');
 
     // Form state
@@ -132,7 +143,10 @@ export default function InventoryList() {
 
     const openCreateForm = () => {
         setEditing(null);
-        setForm({ code: '', name: '', category: 'ferreteria', subcategory: '', unit: 'pieza', current_stock: '0', min_stock: '0', max_stock: '', unit_cost: '0', supplier: '', location: '', criticality: 'normal', description: '', area: 'oficina' });
+        setForm({ code: '', name: '', category: 'ferreteria', subcategory: '', unit: 'pieza', current_stock: '0', min_stock: '0', max_stock: '', unit_cost: '0', supplier: '', location: '', criticality: 'normal', description: '', area: filterArea === 'equipos_aforo' ? 'equipos_aforo' : 'oficina' });
+        setSpecs({ type: 'motor' });
+        setPhotos([]);
+        setCurvePhotos([]);
         setShowForm(true);
     };
 
@@ -144,6 +158,9 @@ export default function InventoryList() {
             unit_cost: p.unit_cost.toString(), supplier: p.supplier || '', location: p.location || '',
             criticality: p.criticality, description: p.description || '', area: p.area || 'oficina',
         });
+        setSpecs({ ...(p.equipment_specs || {}), type: p.equipment_specs?.type || inferAforoEquipmentType(p.code, p.name) });
+        setPhotos(normalizePhotos(p.photos));
+        setCurvePhotos(normalizePhotos(p.curve_photos));
         setShowForm(true);
     };
 
@@ -159,12 +176,22 @@ export default function InventoryList() {
                     if (error) throw error;
                 }
             } else {
-                const productData = {
+                const productData: Record<string, any> = {
                     code: form.code, name: form.name, category: form.category, subcategory: form.subcategory || null,
                     unit: form.unit, current_stock: Number(form.current_stock), min_stock: Number(form.min_stock),
                     max_stock: form.max_stock ? Number(form.max_stock) : null, unit_cost: Number(form.unit_cost),
                     supplier: form.supplier || null, location: form.location || null, criticality: form.criticality, description: form.description || null, area: form.area
                 };
+                if (form.area === 'equipos_aforo') {
+                    const cleanSpecs: AforoEquipmentSpecs = { type: specs.type || 'otro' };
+                    (['hp', 'outer_diameter', 'height', 'nema', 'shaft_diameter', 'model', 'stages'] as const).forEach(k => {
+                        const v = (specs[k] || '').trim();
+                        if (v) cleanSpecs[k] = v;
+                    });
+                    productData.equipment_specs = cleanSpecs;
+                    productData.photos = photos;
+                    productData.curve_photos = curvePhotos;
+                }
                 if (editing) {
                     const { error } = await supabase.from('inventory_products').update(productData).eq('id', editing.id);
                     if (error) throw error;
@@ -393,6 +420,50 @@ export default function InventoryList() {
                             <div><label className={labelClass}>Descripción o Detalles</label><input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} className={inputClass} placeholder="Detalles técnicos adicionales" /></div>
                         </div>
                     )}
+                    {form.category !== 'vehiculos' && form.area === 'equipos_aforo' && (
+                        <div className="mt-6 rounded-xl border border-indigo-200 bg-white/70 p-5 dark:border-indigo-900 dark:bg-slate-900/40">
+                            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                                <h4 className="flex items-center gap-2 text-sm font-bold text-indigo-700 dark:text-indigo-300">
+                                    <span className="material-symbols-outlined text-[18px]">engineering</span>Ficha Técnica del Equipo de Aforo
+                                </h4>
+                                <div className="flex gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                                    {(Object.keys(AFORO_EQUIPMENT_TYPE_LABELS) as AforoEquipmentType[]).map(t => (
+                                        <button type="button" key={t} onClick={() => setSpecs({ ...specs, type: t })}
+                                            className={`rounded-md px-3 py-1 text-xs font-semibold transition-all ${specs.type === t ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 dark:text-slate-300'}`}>
+                                            {AFORO_EQUIPMENT_TYPE_LABELS[t]}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+                                <div><label className={labelClass}>Potencia (HP)</label><input value={specs.hp || ''} onChange={e => setSpecs({ ...specs, hp: e.target.value })} className={inputClass} placeholder="Ej. 100" /></div>
+                                {specs.type !== 'motor' && (
+                                    <div><label className={labelClass}>Modelo</label><input value={specs.model || ''} onChange={e => setSpecs({ ...specs, model: e.target.value })} className={inputClass} placeholder="Ej. 8FA-125" /></div>
+                                )}
+                                <div><label className={labelClass}>Diámetro Exterior (Ø ext)</label><input value={specs.outer_diameter || ''} onChange={e => setSpecs({ ...specs, outer_diameter: e.target.value })} className={inputClass} placeholder='Ej. 7.5"' /></div>
+                                {specs.type !== 'bomba' && (
+                                    <>
+                                        <div><label className={labelClass}>Altura</label><input value={specs.height || ''} onChange={e => setSpecs({ ...specs, height: e.target.value })} className={inputClass} placeholder="Ej. 1.45 m" /></div>
+                                        <div><label className={labelClass}>NEMA</label><input value={specs.nema || ''} onChange={e => setSpecs({ ...specs, nema: e.target.value })} className={inputClass} placeholder='Ej. 8"' /></div>
+                                        <div><label className={labelClass}>Diámetro de Flecha</label><input value={specs.shaft_diameter || ''} onChange={e => setSpecs({ ...specs, shaft_diameter: e.target.value })} className={inputClass} placeholder='Ej. 1 1/2"' /></div>
+                                    </>
+                                )}
+                                {specs.type !== 'motor' && (
+                                    <div><label className={labelClass}>Núm. de Etapas (Tazones)</label><input type="number" min="0" value={specs.stages || ''} onChange={e => setSpecs({ ...specs, stages: e.target.value })} className={inputClass} placeholder="Ej. 5" /></div>
+                                )}
+                            </div>
+                            <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                                <div>
+                                    <label className={labelClass}>Fotos del Equipo</label>
+                                    <PhotoUploader photos={photos} onPhotosChange={setPhotos} folder={`aforo-equipment/${editing?.id || 'new'}/fotos`} uploaderName={user?.full_name || 'Inventario'} compact />
+                                </div>
+                                <div>
+                                    <label className={labelClass}>Curvas (imagen o captura)</label>
+                                    <PhotoUploader photos={curvePhotos} onPhotosChange={setCurvePhotos} folder={`aforo-equipment/${editing?.id || 'new'}/curvas`} uploaderName={user?.full_name || 'Inventario'} compact />
+                                </div>
+                            </div>
+                        </div>
+                    )}
                     <div className="mt-4 flex gap-2">
                         <button type="submit" disabled={saving} className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white">{saving ? 'Guardando...' : 'Guardar'}</button>
                         <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border border-slate-200 px-5 py-2.5 text-sm text-slate-500 dark:border-slate-700">Cancelar</button>
@@ -422,6 +493,60 @@ export default function InventoryList() {
                     </div>
                 </form>
             )}
+
+            {/* Ficha técnica (equipos de aforo) */}
+            {viewingSpecs && (() => {
+                const sp = viewingSpecs.equipment_specs || {};
+                const type = sp.type || inferAforoEquipmentType(viewingSpecs.code, viewingSpecs.name);
+                const rows: [string, string | undefined][] = [
+                    ['Tipo', AFORO_EQUIPMENT_TYPE_LABELS[type]],
+                    ['Potencia', sp.hp ? sp.hp + ' HP' : undefined],
+                    ['Modelo', sp.model],
+                    ['Diámetro exterior', sp.outer_diameter],
+                    ['Altura', sp.height],
+                    ['NEMA', sp.nema],
+                    ['Diámetro de flecha', sp.shaft_diameter],
+                    ['Núm. de etapas (tazones)', sp.stages],
+                ];
+                const shown = rows.filter(r => r[1]);
+                return (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setViewingSpecs(null)}>
+                        <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900" onClick={e => e.stopPropagation()}>
+                            <div className="mb-4 flex items-start justify-between gap-4">
+                                <div>
+                                    <p className="font-mono text-xs font-bold text-primary">{viewingSpecs.code}</p>
+                                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">{viewingSpecs.name}</h3>
+                                    {viewingSpecs.description && <p className="mt-1 text-sm text-slate-500">{viewingSpecs.description}</p>}
+                                </div>
+                                <button onClick={() => setViewingSpecs(null)} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"><span className="material-symbols-outlined">close</span></button>
+                            </div>
+                            {shown.length > 0 ? (
+                                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                                    {shown.map(([k, v]) => (
+                                        <div key={k} className="rounded-lg border border-slate-200 p-3 dark:border-slate-700">
+                                            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{k}</p>
+                                            <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">{v}</p>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-sm text-slate-500">Sin ficha técnica capturada. Usa "Editar" para agregarla.</p>
+                            )}
+                            <div className="mt-5">
+                                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Fotos del equipo</h4>
+                                {normalizePhotos(viewingSpecs.photos).length > 0 ? <PhotoGallery photos={viewingSpecs.photos || []} /> : <p className="text-sm text-slate-400">Sin fotos.</p>}
+                            </div>
+                            <div className="mt-5">
+                                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Curvas</h4>
+                                {normalizePhotos(viewingSpecs.curve_photos).length > 0 ? <PhotoGallery photos={viewingSpecs.curve_photos || []} /> : <p className="text-sm text-slate-400">Sin curvas.</p>}
+                            </div>
+                            <div className="mt-6 flex justify-end gap-2">
+                                <button onClick={() => { const p = viewingSpecs; setViewingSpecs(null); openEditForm(p); }} className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white">Editar ficha</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* Products Table */}
             {loading ? (
@@ -473,7 +598,16 @@ export default function InventoryList() {
                                                     <span className="material-symbols-outlined text-[11px]">{areaIcon}</span>
                                                     {areaLabel}
                                                 </span>
+                                                {p.area === 'equipos_aforo' && (normalizePhotos(p.photos).length + normalizePhotos(p.curve_photos).length) > 0 && (
+                                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400" title="Fotos y curvas">
+                                                        <span className="material-symbols-outlined text-[12px]">photo_camera</span>
+                                                        {normalizePhotos(p.photos).length + normalizePhotos(p.curve_photos).length}
+                                                    </span>
+                                                )}
                                             </div>
+                                            {p.area === 'equipos_aforo' && summarizeAforoSpecs(p.equipment_specs).length > 0 && (
+                                                <p className="mt-0.5 text-[11px] text-indigo-600 dark:text-indigo-400">{summarizeAforoSpecs(p.equipment_specs).join(' · ')}</p>
+                                            )}
                                         </td>
                                         <td className="px-4 py-3 text-center">
                                             <span className="inline-flex items-center gap-1 text-xs text-slate-500">
@@ -490,6 +624,11 @@ export default function InventoryList() {
                                         </td>
                                         <td className="px-4 py-3 text-right">
                                             <div className="flex justify-end gap-1">
+                                                {p.area === 'equipos_aforo' && (
+                                                    <button onClick={e => { e.stopPropagation(); setViewingSpecs(p); }} title="Ficha técnica, fotos y curvas" className="rounded p-1 text-indigo-500 hover:bg-indigo-50 dark:hover:bg-indigo-900/20">
+                                                        <span className="material-symbols-outlined text-[18px]">engineering</span>
+                                                    </button>
+                                                )}
                                                 <button onClick={e => { e.stopPropagation(); setShowMovement(p); }} title="Movimiento" className="rounded p-1 text-sky-500 hover:bg-sky-50 dark:hover:bg-sky-900/20">
                                                     <span className="material-symbols-outlined text-[18px]">swap_vert</span>
                                                 </button>

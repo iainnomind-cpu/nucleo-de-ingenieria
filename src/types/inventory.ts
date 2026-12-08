@@ -25,6 +25,9 @@ export interface InventoryProduct {
     criticality: Criticality;
     is_active: boolean;
     notes: string | null;
+    equipment_specs?: AforoEquipmentSpecs | null;
+    photos?: unknown[] | null;
+    curve_photos?: unknown[] | null;
     created_at: string;
     updated_at: string;
 }
@@ -179,4 +182,47 @@ const BODEGA_PREFIXES = ['MM', 'MAQ', 'MACO', 'LIM', 'HER'];
 export function getAreaFromCode(code: string): InventoryArea {
     const prefix = code.split('-')[0].toUpperCase();
     return BODEGA_PREFIXES.includes(prefix) ? 'bodega' : 'oficina';
+}
+
+export type AforoEquipmentType = 'motor' | 'bomba' | 'otro';
+
+/** Ficha técnica de equipos de aforo (motores y bombas) */
+export interface AforoEquipmentSpecs {
+    type?: AforoEquipmentType;
+    hp?: string;
+    outer_diameter?: string;
+    height?: string;
+    nema?: string;
+    shaft_diameter?: string;
+    model?: string;
+    stages?: string;
+}
+
+export const AFORO_EQUIPMENT_TYPE_LABELS: Record<AforoEquipmentType, string> = {
+    motor: 'Motor',
+    bomba: 'Bomba',
+    otro: 'Otro',
+};
+
+/** Infiere si un equipo de aforo es motor o bomba por su código o nombre */
+export function inferAforoEquipmentType(code: string, name: string): AforoEquipmentType {
+    const c = (code || '').toUpperCase();
+    const n = (name || '').toLowerCase();
+    if (c.includes('-MOT') || n.includes('motor')) return 'motor';
+    if (c.includes('-BOM') || n.includes('bomba')) return 'bomba';
+    return 'otro';
+}
+
+/** Resumen corto de la ficha técnica para mostrar en listas */
+export function summarizeAforoSpecs(specs: AforoEquipmentSpecs | null | undefined): string[] {
+    if (!specs) return [];
+    const out: string[] = [];
+    if (specs.hp) out.push(specs.hp + ' HP');
+    if (specs.model) out.push('Modelo ' + specs.model);
+    if (specs.outer_diameter) out.push('Ø ext ' + specs.outer_diameter);
+    if (specs.height) out.push('Altura ' + specs.height);
+    if (specs.nema) out.push('NEMA ' + specs.nema);
+    if (specs.shaft_diameter) out.push('Ø flecha ' + specs.shaft_diameter);
+    if (specs.stages) out.push(specs.stages + ' etapas');
+    return out;
 }
