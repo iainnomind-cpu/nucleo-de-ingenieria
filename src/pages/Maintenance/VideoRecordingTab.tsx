@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { VideoRecording, InstalledEquipment } from '../../types/maintenance';
 import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
 import { PhotoAttachment } from '../../types/photos';
+import { printPhotosHtml, PRINT_WHEN_IMAGES_READY_SCRIPT } from '../../lib/printPhotos';
 
 const emptyForm = {
     id: '',
@@ -163,6 +164,8 @@ export default function VideoRecordingTab() {
                     <div class="section-title">Observaciones</div>
                     <div class="field" style="margin-top:10px;"><div class="value">${v.casing_observations}</div></div>
                     ` : ''}
+                    ${printPhotosHtml(v.photos)}
+                    ${PRINT_WHEN_IMAGES_READY_SCRIPT}
                 </body>
             </html>
         `;
@@ -170,7 +173,6 @@ export default function VideoRecordingTab() {
         printWindow.document.write(content);
         printWindow.document.close();
         printWindow.focus();
-        setTimeout(() => { printWindow.print(); }, 500);
     };
 
     const handleDelete = async (id: string) => {

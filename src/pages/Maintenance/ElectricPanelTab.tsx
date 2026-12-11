@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
 import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
 import { PhotoAttachment } from '../../types/photos';
+import { printPhotosHtml, PRINT_WHEN_IMAGES_READY_SCRIPT } from '../../lib/printPhotos';
 
 interface ElectricPanelRecord {
     id: string;
@@ -255,6 +256,8 @@ export default function ElectricPanelTab() {
 
 ${rec.notes ? `<div style="margin-top:8px;"><strong style="font-size:9px;">OBSERVACIONES:</strong><div style="border:1px solid #ccc;padding:5px;min-height:30px;font-size:9px;">${rec.notes}</div></div>` : ''}
 
+${printPhotosHtml((rec as { photos?: unknown }).photos)}
+
 <div class="sign-row">
   <div>ENCARGADO<br/><span style="font-weight:normal;font-size:10px;display:block;margin-top:4px;">${rec.responsible || ''}</span></div>
   <div>REVISÓ<br/><span style="font-weight:normal;font-size:10px;display:block;margin-top:4px;">${rec.reviewed_by || ''}</span></div>
@@ -265,7 +268,7 @@ ${rec.notes ? `<div style="margin-top:8px;"><strong style="font-size:9px;">OBSER
   <div><strong>10 AÑOS DE EXPERIENCIA AL SERVICIO DE SUS PROYECTOS</strong></div>
   <div>Periférico Sur No. 336 Col. A.C.F.E. Cd. Guzmán, Zapotlán el Grande, Jalisco</div>
 </div>
-<script>window.onload=()=>window.print();</script>
+${PRINT_WHEN_IMAGES_READY_SCRIPT}
 </body></html>`);
         pw.document.close();
     };

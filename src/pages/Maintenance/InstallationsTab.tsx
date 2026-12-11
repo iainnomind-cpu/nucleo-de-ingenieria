@@ -4,6 +4,7 @@ import { WellInstallation, InstalledEquipment, EquipmentType, EQUIPMENT_TYPE_LAB
 import { useAuth } from '../../lib/AuthContext';
 import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
 import { PhotoAttachment } from '../../types/photos';
+import { PRINT_WHEN_IMAGES_READY_SCRIPT } from '../../lib/printPhotos';
 
 export default function InstallationsTab() {
     const { user } = useAuth();
@@ -231,11 +232,11 @@ export default function InstallationsTab() {
             </div>
             ${inst.observations ? `<div class="obs"><strong>Observaciones:</strong> ${inst.observations}</div>` : ''}
             ${(inst as any).photos && (inst as any).photos.length > 0 ? `<h1>Fotografías</h1><div class="photos">${(inst as any).photos.map((p: any) => `<img src="${p.url}" />`).join('')}</div>` : ''}
+            ${PRINT_WHEN_IMAGES_READY_SCRIPT}
         </body></html>`;
         printWindow.document.write(content);
         printWindow.document.close();
         printWindow.focus();
-        setTimeout(() => { printWindow.print(); }, 500);
     };
 
     const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-slate-700 dark:bg-slate-900 dark:text-white";

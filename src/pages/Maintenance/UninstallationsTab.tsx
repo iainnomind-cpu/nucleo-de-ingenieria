@@ -4,6 +4,7 @@ import { WellInstallation, InstalledEquipment, EquipmentType, EQUIPMENT_TYPE_LAB
 import { useAuth } from '../../lib/AuthContext';
 import PhotoUploader, { PhotoGallery } from '../../components/PhotoUploader';
 import { PhotoAttachment } from '../../types/photos';
+import { printPhotosHtml, PRINT_WHEN_IMAGES_READY_SCRIPT } from '../../lib/printPhotos';
 
 interface WellUninstallation extends Omit<WellInstallation, 'equipment'> {
     reason?: string;
@@ -289,13 +290,15 @@ export default function UninstallationsTab() {
 
   ${rec.notes ? `<h2>Observaciones</h2><div class="field"><span>${rec.notes}</span></div>` : ''}
 
+  ${printPhotosHtml((rec as { photos?: unknown }).photos)}
+
   <div style="margin-top: 40px; display:grid; grid-template-columns:1fr 1fr 1fr; gap:20px; text-align:center;">
     <div style="border-top:1px solid #000; padding-top:4px;">Encargado</div>
     <div style="border-top:1px solid #000; padding-top:4px;">Revisó</div>
     <div style="border-top:1px solid #000; padding-top:4px;">Autorizó / Cliente</div>
   </div>
 
-  <script>window.onload = () => window.print();</script>
+  ${PRINT_WHEN_IMAGES_READY_SCRIPT}
 </body>
 </html>`);
         printWindow.document.close();

@@ -7,6 +7,14 @@ import {
     EQUIPMENT_TYPE_LABELS 
 } from '../../types/maintenance';
 import { buildAforoCurveSvg, getValidStabilityPoints, openAforoReport, parseAforoNumber, formatAforoNumber } from '../../lib/aforoReport';
+import { PRINT_WHEN_IMAGES_READY_SCRIPT } from '../../lib/printPhotos';
+
+// Agrega la unidad solo si el valor es numérico (evita "6800 WATTS A")
+const withUnit = (v: unknown, unit: string) => {
+    const t = v == null ? '' : String(v).trim();
+    if (!t) return '-';
+    return /^[\d.,\s-]+$/.test(t) ? `${t} ${unit}` : t;
+};
 
 type PortalTab = 'equipos' | 'videos' | 'arranque' | 'instalaciones' | 'desinstalaciones' | 'cuadros' | 'aforos';
 
@@ -239,10 +247,10 @@ export default function ClientPortalPublic() {
     <div class="meta-field"><div class="meta-label">LUGAR / POZO</div><div>${loc || '—'}</div></div>
   </div>
   ${bodyContent}
+  ${PRINT_WHEN_IMAGES_READY_SCRIPT}
 </body></html>`);
         pw.document.close();
         pw.focus();
-        setTimeout(() => pw.print(), 500);
     };
 
     const handlePrintStartup = (s: any) => {
@@ -269,18 +277,18 @@ export default function ClientPortalPublic() {
           <div class="section-title">Parámetros Eléctricos y Datos del Motor</div>
           <div class="grid-2">
             <div>
-              <div class="field"><div class="field-label">Bajo Voltaje</div><div class="field-value">${s.low_voltage ? s.low_voltage + ' V' : '-'}</div></div>
-              <div class="field"><div class="field-label">Alto Voltaje</div><div class="field-value">${s.high_voltage ? s.high_voltage + ' V' : '-'}</div></div>
-              <div class="field"><div class="field-label">Sobre Carga</div><div class="field-value">${s.overload_amps ? s.overload_amps + ' A' : '-'}</div></div>
-              <div class="field"><div class="field-label">Baja Carga</div><div class="field-value">${s.underload_amps ? s.underload_amps + ' A' : '-'}</div></div>
-              <div class="field"><div class="field-label">Desbalance de Fases</div><div class="field-value">${s.phase_unbalance ? s.phase_unbalance + ' %' : '-'}</div></div>
+              <div class="field"><div class="field-label">Bajo Voltaje</div><div class="field-value">${withUnit(s.low_voltage, 'V')}</div></div>
+              <div class="field"><div class="field-label">Alto Voltaje</div><div class="field-value">${withUnit(s.high_voltage, 'V')}</div></div>
+              <div class="field"><div class="field-label">Sobre Carga</div><div class="field-value">${withUnit(s.overload_amps, 'A')}</div></div>
+              <div class="field"><div class="field-label">Baja Carga</div><div class="field-value">${withUnit(s.underload_amps, 'A')}</div></div>
+              <div class="field"><div class="field-label">Desbalance de Fases</div><div class="field-value">${withUnit(s.phase_unbalance, '%')}</div></div>
             </div>
             <div>
-              <div class="field"><div class="field-label">Potencia Motor</div><div class="field-value">${s.motor_power_hp ? s.motor_power_hp + ' HP' : '-'}</div></div>
-              <div class="field"><div class="field-label">Voltaje Alimentación</div><div class="field-value">${s.motor_feed_volts ? s.motor_feed_volts + ' V' : '-'}</div></div>
-              <div class="field"><div class="field-label">Frecuencia</div><div class="field-value">${s.motor_frequency_hz ? s.motor_frequency_hz + ' Hz' : '-'}</div></div>
-              <div class="field"><div class="field-label">Amp. Nominal</div><div class="field-value">${s.motor_nominal_amps ? s.motor_nominal_amps + ' A' : '-'}</div></div>
-              <div class="field"><div class="field-label">Protección</div><div class="field-value">${s.motor_protection || '-'}</div></div>
+              <div class="field"><div class="field-label">Potencia Motor</div><div class="field-value">${withUnit(s.motor_power_hp, 'HP')}</div></div>
+              <div class="field"><div class="field-label">Voltaje Alimentación</div><div class="field-value">${withUnit(s.motor_feed_volts, 'V')}</div></div>
+              <div class="field"><div class="field-label">Frecuencia</div><div class="field-value">${withUnit(s.motor_frequency_hz, 'Hz')}</div></div>
+              <div class="field"><div class="field-label">Amp. Nominal</div><div class="field-value">${withUnit(s.motor_nom_amps, 'A')}</div></div>
+              <div class="field"><div class="field-label">Protección</div><div class="field-value">${s.motor_protection_type || '-'}</div></div>
             </div>
           </div>
           ${s.recommendations ? `<div class="obs"><strong>Observaciones y Recomendaciones:</strong><br/>${s.recommendations.replace(/\n/g, '<br/>')}</div>` : ''}
