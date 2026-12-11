@@ -21,8 +21,8 @@ import {
     PipelineStage,
 } from '../../../types/crm';
 
-import { PhotoAttachment } from '../../../types/photos';
-import DocumentUploader from '../../../components/DocumentUploader';
+import { useAuth } from '../../../lib/AuthContext';
+import ClientDocumentsTab from './ClientDocumentsTab';
 
 type Tab = 'info' | 'assets' | 'history' | 'opportunities' | 'finance' | 'equipment' | 'documents';
 
@@ -37,6 +37,7 @@ const statusLabel: Record<string, string> = { draft: 'Borrador', sent: 'Enviada'
 export default function ClientDetail() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
+    const { user } = useAuth();
     const [client, setClient] = useState<Client | null>(null);
     const [assets, setAssets] = useState<ClientAsset[]>([]);
     const [activities, setActivities] = useState<ClientActivity[]>([]);
@@ -476,58 +477,13 @@ export default function ClientDetail() {
                 )}
 
                 {/* DOCUMENTS TAB */}
-                {activeTab === 'documents' && (
-                    <div className="p-6">
-                        <div className="mb-4">
-                            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Documentación del Cliente</h3>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">
-                                Sube archivos PDF, Word, Excel o imágenes relevantes.
-                            </p>
-                        </div>
-                        <DocumentUploader
-                            documents={clientDocuments.map(d => ({
-                                url: d.file_url,
-                                filename: d.filename,
-                                size_bytes: d.size_bytes || 0,
-                                uploaded_by: d.uploaded_by || 'Sistema',
-                                uploaded_at: d.created_at
-                            }))}
-                            onDocumentsChange={async (newDocs: PhotoAttachment[]) => {
-                                if (!id) return;
-                                // Synchronize UI state temporarily
-                                const tempDocs = newDocs.map((doc, idx) => ({
-                                    id: idx.toString(),
-                                    client_id: id,
-                                    file_url: doc.url,
-                                    filename: doc.filename,
-                                    file_type: doc.filename.split('.').pop() || null,
-                                    size_bytes: doc.size_bytes,
-                                    uploaded_by: doc.uploaded_by,
-                                    created_at: doc.uploaded_at || new Date().toISOString()
-                                }));
-                                setClientDocuments(tempDocs);
-
-                                // Perform DB sync
-                                await supabase.from('client_documents').delete().eq('client_id', id);
-                                if (newDocs.length > 0) {
-                                    const inserts = newDocs.map(doc => ({
-                                        client_id: id,
-                                        file_url: doc.url,
-                                        filename: doc.filename,
-                                        file_type: doc.filename.split('.').pop() || null,
-                                        size_bytes: doc.size_bytes,
-                                        uploaded_by: doc.uploaded_by || 'Sistema',
-                                        created_at: doc.uploaded_at || new Date().toISOString()
-                                    }));
-                                    await supabase.from('client_documents').insert(inserts);
-                                }
-                                fetchDocuments();
-                            }}
-                            folder={`client-documents/${id}`}
-                            uploaderName="Sistema"
-                            maxFiles={20}
-                        />
-                    </div>
+                {activeTab === 'documents' && id && (
+                    <ClientDocumentsTab
+                        clientId={id}
+                        uploaderName={user?.full_name || 'Sistema'}
+                        documents={clientDocuments}
+                        onChanged={fetchDocuments}
+                    />
                 )}
 
                 {/* ASSETS TAB */}

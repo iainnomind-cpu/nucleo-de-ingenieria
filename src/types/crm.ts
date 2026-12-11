@@ -81,7 +81,30 @@ export interface ClientDocument {
     size_bytes: number | null;
     uploaded_by: string | null;
     created_at: string;
+    category?: ClientDocumentCategory | null;
+    notes?: string | null;
 }
+
+export type ClientDocumentCategory =
+    | 'orden_compra'
+    | 'curva_bomba'
+    | 'cotizacion'
+    | 'factura'
+    | 'contrato'
+    | 'ficha_tecnica'
+    | 'foto'
+    | 'otros';
+
+export const CLIENT_DOCUMENT_CATEGORIES: { key: ClientDocumentCategory; label: string; icon: string }[] = [
+    { key: 'orden_compra', label: 'Órdenes de compra', icon: 'receipt_long' },
+    { key: 'curva_bomba', label: 'Curvas de bomba', icon: 'show_chart' },
+    { key: 'cotizacion', label: 'Cotizaciones', icon: 'request_quote' },
+    { key: 'factura', label: 'Facturas', icon: 'receipt' },
+    { key: 'contrato', label: 'Contratos', icon: 'handshake' },
+    { key: 'ficha_tecnica', label: 'Fichas técnicas', icon: 'description' },
+    { key: 'foto', label: 'Fotos', icon: 'photo_camera' },
+    { key: 'otros', label: 'Otros', icon: 'folder' },
+];
 
 // Helpers for UI labels
 export const STATUS_LABELS: Record<ClientStatus, string> = {
