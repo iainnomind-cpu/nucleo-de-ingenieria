@@ -14,6 +14,7 @@ import {
     DEFAULT_POLICIES,
     calculateQuoteTotals,
 } from '../../types/quotes';
+import CashReceiptModal from '../../components/CashReceiptModal';
 
 export default function QuoteDetail() {
     const { id } = useParams<{ id: string }>();
@@ -25,6 +26,7 @@ export default function QuoteDetail() {
     const [loading, setLoading] = useState(true);
 
     const [showSendModal, setShowSendModal] = useState(false);
+    const [showCashReceipt, setShowCashReceipt] = useState(false);
     const [sendChannels, setSendChannels] = useState({ whatsapp: true, email: true });
     const [sendingInProgress, setSendingInProgress] = useState(false);
     const [sendResultMsgs, setSendResultMsgs] = useState<string[]>([]);
@@ -852,6 +854,11 @@ export default function QuoteDetail() {
                         <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
                         Descargar PDF
                     </button>
+                    <button onClick={() => setShowCashReceipt(true)}
+                        className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-medium text-emerald-700 shadow-sm hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
+                        <span className="material-symbols-outlined text-[18px]">receipt_long</span>
+                        Recibo Efectivo
+                    </button>
                     <button onClick={() => navigate(`/quotes/${quote.id}/edit`)}
                         className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                         <span className="material-symbols-outlined text-[18px]">edit</span>
@@ -1148,6 +1155,16 @@ export default function QuoteDetail() {
             </div>
 
             {/* Modal de Envío Bicanal */}
+            <CashReceiptModal
+                open={showCashReceipt}
+                onClose={() => setShowCashReceipt(false)}
+                initial={{
+                    payerName: quote.client?.company_name || quote.client?.contact_name || '',
+                    amount: Math.max(quote.total - totalPaid, 0) || quote.total,
+                    concept: `${quote.title} (Cotización ${quote.quote_number})`,
+                }}
+            />
+
             {showSendModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
                     <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900">

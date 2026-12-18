@@ -8,6 +8,7 @@ import {
     QUOTE_STATUS_COLORS,
     formatCurrency,
 } from '../../types/quotes';
+import CashReceiptModal from '../../components/CashReceiptModal';
 
 const STATUS_OPTIONS: QuoteStatus[] = ['draft', 'sent', 'negotiation', 'approved', 'rejected', 'converted'];
 
@@ -17,6 +18,7 @@ export default function QuotesList() {
     const [loading, setLoading] = useState(true);
     const [filterStatus, setFilterStatus] = useState<QuoteStatus | 'all'>('all');
     const [searchTerm, setSearchTerm] = useState('');
+    const [showCashReceipt, setShowCashReceipt] = useState(false);
 
     const fetchQuotes = useCallback(async () => {
         setLoading(true);
@@ -59,11 +61,18 @@ export default function QuotesList() {
                         Historial y gestión de cotizaciones generadas.
                     </p>
                 </div>
-                <button onClick={() => navigate('/quotes/new')}
-                    className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-primary to-primary-dark px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary/20">
-                    <span className="material-symbols-outlined text-[20px]">add</span>
-                    Nueva Cotización
-                </button>
+                <div className="flex flex-wrap gap-2">
+                    <button onClick={() => setShowCashReceipt(true)}
+                        className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
+                        <span className="material-symbols-outlined text-[20px]">receipt_long</span>
+                        Recibo de Efectivo
+                    </button>
+                    <button onClick={() => navigate('/quotes/new')}
+                        className="flex items-center gap-2 rounded-lg bg-gradient-to-r from-primary to-primary-dark px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary/20">
+                        <span className="material-symbols-outlined text-[20px]">add</span>
+                        Nueva Cotización
+                    </button>
+                </div>
             </div>
 
             {/* KPIs */}
@@ -163,6 +172,8 @@ export default function QuotesList() {
                     </table>
                 </div>
             </div>
+
+            <CashReceiptModal open={showCashReceipt} onClose={() => setShowCashReceipt(false)} />
         </div>
     );
 }
