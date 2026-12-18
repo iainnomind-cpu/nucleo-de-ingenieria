@@ -2,16 +2,19 @@
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/AuthContext';
 import {
-    AforoStabilityPoint, buildAforoCurveSvg, suggestStabilityPoints, openAforoReport,
+    AforoStabilityPoint, buildAforoCurveSvg, buildSpecificCapacitySvg, suggestStabilityPoints, openAforoReport,
     getClientPortalAforoLink, parseAforoNumber, formatAforoNumber,
 } from '../../lib/aforoReport';
+
+type AforoDuration = 24 | 48 | 72;
+const DURATIONS: AforoDuration[] = [24, 48, 72];
 
 interface AforoRecord {
     id: string;
     folio?: string;
     client_id?: string;
     location?: string;
-    duration_hours: 24 | 48;
+    duration_hours: AforoDuration;
     pump_brand?: string;
     pump_model?: string;
     pump_diameter?: string;
@@ -58,7 +61,51 @@ interface AforoMeasurement {
     amp_reading?: string;
     flow_lps?: string;
     nozzle?: string;
+    ph?: string;
+    conductivity?: string;
+    hardness?: string;
     observations?: string;
+    // Solo en pantalla (no se guardan): fecha/hora puesta por el sistema y lecturas intermedias
+    _auto?: boolean;
+    _intermediate?: boolean;
+}
+
+const READING_FIELDS = ['dynamic_level', 'pump_rpm', 'amp_reading', 'flow_lps', 'ph', 'conductivity', 'hardness', 'nozzle', 'observations'] as const;
+const QUALITY_FIELDS = ['ph', 'conductivity', 'hardness'] as const;
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const formatDayLabel = (d: Date) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+const formatHourLabel = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+
+/** Interpreta "dd/mm/aaaa" + "HH:mm" de una fila; null si no se puede */
+function parseRowDate(day?: string, hour?: string): Date | null {
+    const dm = (day || '').trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+    const hm = (hour || '').trim().match(/^(\d{1,2}):(\d{2})/);
+    if (!dm || !hm) return null;
+    const year = dm[3].length === 2 ? 2000 + Number(dm[3]) : Number(dm[3]);
+    const date = new Date(year, Number(dm[2]) - 1, Number(dm[1]), Number(hm[1]), Number(hm[2]));
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+
+const rowHasReading = (m: AforoMeasurement) => READING_FIELDS.some(f => (m[f] || '').toString().trim() !== '');
+
+/**
+ * Llena fecha y hora de las lecturas a partir del inicio del aforo (una lectura por hora).
+ * Solo toca filas vacías o que el sistema llenó; lo escrito a mano y las lecturas intermedias se respetan.
+ */
+function applyAutoTimes(rows: AforoMeasurement[], startLocal?: string): AforoMeasurement[] {
+    const start = startLocal ? new Date(startLocal) : null;
+    if (!start || Number.isNaN(start.getTime())) return rows;
+    let hourIdx = 0;
+    return rows.map(row => {
+        if (row._intermediate) return row;
+        const t = new Date(start.getTime() + hourIdx * 3600_000);
+        hourIdx++;
+        if (row._auto || (!row.day_label && !row.hour_label)) {
+            return { ...row, day_label: formatDayLabel(t), hour_label: formatHourLabel(t), _auto: true };
+        }
+        return row;
+    });
 }
 
 const EMPTY_FORM: Omit<AforoRecord, 'id'> = {
@@ -120,12 +167,21 @@ function toStabilityPoints(drafts: PointDraft[]): AforoStabilityPoint[] {
         .sort((a, b) => (a.level_m as number) - (b.level_m as number));
 }
 
-function makeEmptyMeasurements(count: number): AforoMeasurement[] {
-    return Array.from({ length: count }, (_, i) => ({
+function emptyRow(i: number): AforoMeasurement {
+    return {
         row_index: i,
         day_label: '', hour_label: '', dynamic_level: '',
-        pump_rpm: '', amp_reading: '', flow_lps: '', nozzle: '', observations: '',
-    }));
+        pump_rpm: '', amp_reading: '', flow_lps: '', ph: '', conductivity: '', hardness: '', nozzle: '', observations: '',
+    };
+}
+
+function makeEmptyMeasurements(count: number): AforoMeasurement[] {
+    return Array.from({ length: count }, (_, i) => emptyRow(i));
+}
+
+function nowLocalInput(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
 export default function AforoTab() {
@@ -153,22 +209,75 @@ export default function AforoTab() {
 
     useEffect(() => { fetchData(); }, [fetchData]);
 
-    const handleDurationChange = (hours: 24 | 48) => {
-        const rowCount = hours === 24 ? 24 : 48;
+    const handleDurationChange = (hours: AforoDuration) => {
         setForm(f => ({ ...f, duration_hours: hours }));
         setMeasurements(prev => {
-            const next = makeEmptyMeasurements(rowCount);
-            prev.slice(0, rowCount).forEach((m, i) => { next[i] = { ...next[i], ...m }; });
-            return next;
+            const hourly = prev.filter(m => !m._intermediate).length;
+            let next = [...prev];
+            if (hourly < hours) {
+                next = [...next, ...Array.from({ length: hours - hourly }, (_, i) => emptyRow(prev.length + i))];
+            } else if (hourly > hours) {
+                // Quita filas horarias vacías del final, nunca lecturas capturadas
+                let toRemove = hourly - hours;
+                for (let i = next.length - 1; i >= 0 && toRemove > 0; i--) {
+                    if (!next[i]._intermediate && !rowHasReading(next[i])) { next.splice(i, 1); toRemove--; }
+                }
+            }
+            return applyAutoTimes(next, form.start_datetime);
         });
+    };
+
+    const handleStartChange = (value: string) => {
+        setForm(f => ({ ...f, start_datetime: value }));
+        setMeasurements(prev => applyAutoTimes(prev, value));
     };
 
     const updateMeasurement = (index: number, field: keyof AforoMeasurement, value: string) => {
         setMeasurements(prev => {
             const next = [...prev];
-            next[index] = { ...next[index], [field]: value };
+            const row = { ...next[index], [field]: value };
+            if (field === 'day_label' || field === 'hour_label') {
+                row._auto = false; // corrección manual: el sistema ya no la sobrescribe
+            } else if (value.trim() && !row.day_label && !row.hour_label) {
+                // Lectura sin fecha/hora: se registra el momento de captura
+                const now = new Date();
+                row.day_label = formatDayLabel(now);
+                row.hour_label = formatHourLabel(now);
+                row._auto = false;
+            }
+            next[index] = row;
             return next;
         });
+    };
+
+    /** Inserta una lectura intermedia después de la fila indicada, a la mitad del intervalo */
+    const insertIntermediate = (index: number) => {
+        setMeasurements(prev => {
+            const cur = prev[index];
+            const nextRow = prev[index + 1];
+            const t1 = parseRowDate(cur?.day_label, cur?.hour_label);
+            const t2 = parseRowDate(nextRow?.day_label, nextRow?.hour_label);
+            let t: Date;
+            if (t1 && t2 && t2 > t1) t = new Date(t1.getTime() + (t2.getTime() - t1.getTime()) / 2);
+            else if (t1) t = new Date(t1.getTime() + 30 * 60_000);
+            else t = new Date();
+            const row: AforoMeasurement = { ...emptyRow(0), day_label: formatDayLabel(t), hour_label: formatHourLabel(t), _intermediate: true };
+            const next = [...prev];
+            next.splice(index + 1, 0, row);
+            return next;
+        });
+    };
+
+    /** Agrega una lectura al final con la fecha y hora actuales */
+    const addReadingNow = () => {
+        const now = new Date();
+        setMeasurements(prev => [...prev, { ...emptyRow(0), day_label: formatDayLabel(now), hour_label: formatHourLabel(now), _intermediate: true }]);
+    };
+
+    const removeRow = (index: number) => {
+        const row = measurements[index];
+        if (rowHasReading(row) && !window.confirm('¿Quitar esta lectura?')) return;
+        setMeasurements(prev => applyAutoTimes(prev.filter((_, i) => i !== index), form.start_datetime));
     };
 
     const handleSave = async (e: React.FormEvent) => {
@@ -197,15 +306,27 @@ export default function AforoTab() {
             }
 
             const now = new Date().toISOString();
+            // Se guardan las filas con alguna lectura (o con fecha/hora escrita a mano)
             const measToInsert = measurements
-                .filter(m => m.day_label || m.hour_label || m.dynamic_level || m.flow_lps)
-                .map(m => {
-                    const { id, ...rest } = m;
-                    return { ...rest, aforo_id: recordId, created_at: now };
+                .filter(m => rowHasReading(m) || (!m._auto && (m.day_label || m.hour_label)))
+                .map((m, idx) => {
+                    const { id: _id, _auto, _intermediate, ...rest } = m;
+                    return { ...rest, row_index: idx, aforo_id: recordId, created_at: now };
                 });
             if (measToInsert.length > 0) {
                 const { error: measErr } = await supabase.from('aforo_measurements').insert(measToInsert);
-                if (measErr) throw measErr;
+                if (measErr) {
+                    // Si la base aún no tiene las columnas de calidad del agua, guarda el resto y avisa
+                    const missingQuality = /ph|conductivity|hardness/i.test(measErr.message || '');
+                    if (!missingQuality) throw measErr;
+                    const fallback = measToInsert.map(m => {
+                        const { ph: _ph, conductivity: _c, hardness: _h, ...rest } = m;
+                        return rest;
+                    });
+                    const { error: retryErr } = await supabase.from('aforo_measurements').insert(fallback);
+                    if (retryErr) throw retryErr;
+                    alert('El aforo se guardó, pero pH, conductividad y dureza no: falta aplicar la actualización de la base de datos (migración 20261218 de aforos).');
+                }
             }
 
             setShowForm(false);
@@ -239,14 +360,14 @@ export default function AforoTab() {
             recommended_flow_lps: rec.recommended_flow_lps != null ? String(rec.recommended_flow_lps) : '',
         });
         setPoints(toPointDrafts(rec.stability_points));
-        const rowCount = rec.duration_hours === 24 ? 24 : 48;
-        const base = makeEmptyMeasurements(rowCount);
-        if (rec.measurements) {
-            rec.measurements.sort((a, b) => a.row_index - b.row_index).forEach(m => {
-                if (m.row_index < rowCount) base[m.row_index] = { ...base[m.row_index], ...m };
-            });
-        }
-        setMeasurements(base);
+        const saved = [...(rec.measurements || [])]
+            .sort((a, b) => a.row_index - b.row_index)
+            .map(m => ({ ...emptyRow(m.row_index), ...m }));
+        const hours = rec.duration_hours || 24;
+        const base = saved.length < hours
+            ? [...saved, ...Array.from({ length: hours - saved.length }, (_, i) => emptyRow(saved.length + i))]
+            : saved;
+        setMeasurements(applyAutoTimes(base, isoToLocalInput(rec.start_datetime)));
         setShowForm(true);
         if (goToCurve) {
             setTimeout(() => document.getElementById('aforo-curve-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
@@ -293,6 +414,8 @@ export default function AforoTab() {
     };
 
     const curvePreview = buildAforoCurveSvg(toStabilityPoints(points), { recommendedFlow: parseAforoNumber(form.recommended_flow_lps), staticLevel: form.hydrostatic_level });
+    const specificPreview = buildSpecificCapacitySvg(toStabilityPoints(points), form.hydrostatic_level);
+    const staticLevelNum = parseAforoNumber(form.hydrostatic_level);
 
     const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-slate-700 dark:bg-slate-900 dark:text-white";
     const labelClass = "mb-1 block text-xs font-semibold text-slate-500 uppercase tracking-wider";
@@ -303,11 +426,12 @@ export default function AforoTab() {
             <div className="flex items-center justify-between">
                 <div>
                     <h2 className="text-xl font-bold text-slate-900 dark:text-white">Formato de Aforo</h2>
-                    <p className="text-sm text-slate-500">Registro de aforos de pozos — 24 y 48 horas.</p>
+                    <p className="text-sm text-slate-500">Registro de aforos de pozos — 24, 48 y 72 horas.</p>
                 </div>
                 <button onClick={() => { 
-                    setForm({ ...EMPTY_FORM, folio: `No. ${(records.length + 1).toString().padStart(4, '0')}` }); 
-                    setMeasurements(makeEmptyMeasurements(24));
+                    const start = nowLocalInput();
+                    setForm({ ...EMPTY_FORM, folio: `No. ${(records.length + 1).toString().padStart(4, '0')}`, start_datetime: start });
+                    setMeasurements(applyAutoTimes(makeEmptyMeasurements(24), start));
                     setPoints([]);
                     setEditingId(null);
                     setShowForm(true); 
@@ -342,7 +466,7 @@ export default function AforoTab() {
                                     <p className="text-sm text-slate-500">{rec.location}</p>
                                 </div>
                                 <div className="flex items-center gap-1">
-                                    <span className={`rounded-full px-3 py-1 text-xs font-bold ${rec.duration_hours === 48 ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>
+                                    <span className={`rounded-full px-3 py-1 text-xs font-bold ${rec.duration_hours === 72 ? 'bg-rose-100 text-rose-700' : rec.duration_hours === 48 ? 'bg-violet-100 text-violet-700' : 'bg-cyan-100 text-cyan-700'}`}>
                                         {rec.duration_hours}h
                                     </span>
                                     <button onClick={() => handleEditClick(rec, true)} className="flex items-center gap-1 rounded-lg bg-cyan-50 px-2 py-1 text-xs font-semibold text-cyan-700 hover:bg-cyan-100 dark:bg-cyan-900/20 dark:text-cyan-400" title="Capturar puntos de la curva de aforo">
@@ -390,9 +514,9 @@ export default function AforoTab() {
                                 {editingId ? 'Editar Aforo' : 'Nuevo Formato de Aforo'}
                             </h2>
                             <div className="flex items-center gap-3">
-                                {/* Selector 24h / 48h */}
+                                {/* Selector 24h / 48h / 72h */}
                                 <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-                                    {([24, 48] as const).map(h => (
+                                    {DURATIONS.map(h => (
                                         <button key={h} type="button" onClick={() => handleDurationChange(h)}
                                             className={`rounded-md px-4 py-1.5 text-sm font-bold transition-all ${form.duration_hours === h ? 'bg-cyan-600 text-white shadow' : 'text-slate-500 hover:text-slate-800'}`}>
                                             {h}h
@@ -417,7 +541,7 @@ export default function AforoTab() {
                                     </select>
                                 </div>
                                 <div><label className={labelClass}>Perforó</label><input type="text" value={form.drilled_by || ''} onChange={e => setForm(f => ({ ...f, drilled_by: e.target.value }))} className={inputClass} /></div>
-                                <div><label className={labelClass}>Fecha y Hora de Inicio</label><input type="datetime-local" value={form.start_datetime || ''} onChange={e => setForm(f => ({ ...f, start_datetime: e.target.value }))} className={inputClass} /></div>
+                                <div><label className={labelClass}>Fecha y Hora de Inicio</label><input type="datetime-local" value={form.start_datetime || ''} onChange={e => handleStartChange(e.target.value)} className={inputClass} /></div>
                                 <div><label className={labelClass}>Fórmula de Gasto</label><input type="text" value={form.aforo_formula || ''} onChange={e => setForm(f => ({ ...f, aforo_formula: e.target.value }))} className={inputClass} placeholder="Q = A x V" /></div>
                             </div>
 
@@ -500,18 +624,24 @@ export default function AforoTab() {
                                                         <th className="px-2 py-2">Metros (N.D.)</th>
                                                         <th className="px-2 py-2">Litros/seg</th>
                                                         <th className="px-2 py-2">Hz / RPM</th>
+                                                        <th className="px-2 py-2" title="Gasto específico = L/s ÷ abatimiento">L/s/m</th>
                                                         <th className="px-2 py-2 w-8"></th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {points.length === 0 ? (
-                                                        <tr><td colSpan={5} className="px-3 py-6 text-center text-xs text-slate-400">Sin puntos. Agrégalos o súgerelos desde las lecturas.</td></tr>
+                                                        <tr><td colSpan={6} className="px-3 py-6 text-center text-xs text-slate-400">Sin puntos. Agrégalos o súgerelos desde las lecturas.</td></tr>
                                                     ) : points.map((p, i) => (
                                                         <tr key={i} className={i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
                                                             <td className="px-2 py-1 text-center text-xs text-slate-400">{i + 1}</td>
                                                             <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input inputMode="decimal" value={p.level_m} onChange={e => updatePoint(i, 'level_m', e.target.value)} className={tdInput} placeholder="111" /></td>
                                                             <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input inputMode="decimal" value={p.flow_lps} onChange={e => updatePoint(i, 'flow_lps', e.target.value)} className={tdInput} placeholder="8" /></td>
                                                             <td className="border-l border-slate-100 dark:border-slate-800 px-1"><input value={p.speed} onChange={e => updatePoint(i, 'speed', e.target.value)} className={tdInput} placeholder="45 Hz" /></td>
+                                                            <td className="border-l border-slate-100 dark:border-slate-800 px-1 text-center text-xs font-semibold text-violet-700 dark:text-violet-400">{(() => {
+                                                                const lvl = parseAforoNumber(p.level_m); const q = parseAforoNumber(p.flow_lps);
+                                                                if (lvl === null || q === null || staticLevelNum === null || lvl - staticLevelNum <= 0) return '—';
+                                                                return formatAforoNumber(q / (lvl - staticLevelNum));
+                                                            })()}</td>
                                                             <td className="px-1 text-center">
                                                                 <button type="button" onClick={() => setPoints(prev => prev.filter((_, idx) => idx !== i))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-500" title="Quitar punto">
                                                                     <span className="material-symbols-outlined text-[16px]">close</span>
@@ -534,6 +664,12 @@ export default function AforoTab() {
                                         ) : (
                                             <div className="flex h-48 items-center justify-center text-xs text-slate-400">Captura al menos un punto con metros y litros para ver la curva.</div>
                                         )}
+                                        <p className="mb-1 mt-4 border-t border-slate-100 pt-3 text-center text-xs font-bold uppercase tracking-wider text-slate-500 dark:border-slate-800">Gasto específico — puntos estabilizados</p>
+                                        {specificPreview ? (
+                                            <div dangerouslySetInnerHTML={{ __html: specificPreview }} />
+                                        ) : (
+                                            <div className="flex h-32 items-center justify-center text-center text-xs text-slate-400">Se calcula con el nivel hidrostático y los puntos estabilizados (L/s ÷ abatimiento). Captura ambos para verla.</div>
+                                        )}
                                     </div>
                                 </div>
 
@@ -552,34 +688,57 @@ export default function AforoTab() {
 
                             {/* Tabla de mediciones */}
                             <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
-                                <h3 className="mb-3 text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                                    <span className="material-symbols-outlined text-cyan-600 text-[18px]">table_chart</span>
-                                    Tabla de Mediciones — {form.duration_hours}h ({measurements.length} filas)
-                                </h3>
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <h3 className="text-sm font-bold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                                        <span className="material-symbols-outlined text-cyan-600 text-[18px]">table_chart</span>
+                                        Tabla de Mediciones — {form.duration_hours}h ({measurements.length} filas)
+                                    </h3>
+                                    <button type="button" onClick={addReadingNow} className="flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-semibold text-cyan-700 hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-900/20 dark:text-cyan-400">
+                                        <span className="material-symbols-outlined text-[16px]">more_time</span>Agregar lectura ahora
+                                    </button>
+                                </div>
+                                <p className="mb-2 text-xs text-slate-500">La fecha y la hora se llenan solas cada hora desde el inicio del aforo y se pueden corregir. Usa <span className="material-symbols-outlined align-middle text-[14px]">add_circle</span> para meter una lectura intermedia entre dos horas.</p>
                                 <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                                    <table className="w-full min-w-[900px]">
+                                    <table className="w-full min-w-[1200px]">
                                         <thead>
                                             <tr className="bg-cyan-700 text-white text-[11px]">
-                                                <th className="px-2 py-2 text-center w-8">#</th>
-                                                <th className="px-2 py-2">Día</th>
-                                                <th className="px-2 py-2">Hora</th>
+                                                <th className="px-2 py-2 text-center w-14">#</th>
+                                                <th className="px-2 py-2 w-24">Día</th>
+                                                <th className="px-2 py-2 w-16">Hora</th>
                                                 <th className="px-2 py-2">Dinámico</th>
                                                 <th className="px-2 py-2">Vel. Bomba R.P.M.</th>
                                                 <th className="px-2 py-2">Lectura Amp.</th>
                                                 <th className="px-2 py-2">Gasto L.P.S.</th>
+                                                <th className="px-2 py-2 bg-teal-700">pH</th>
+                                                <th className="px-2 py-2 bg-teal-700">Conductividad (µS/cm)</th>
+                                                <th className="px-2 py-2 bg-teal-700">Dureza (mg/L)</th>
                                                 <th className="px-2 py-2">Boquilla</th>
                                                 <th className="px-2 py-2">Observaciones</th>
+                                                <th className="px-2 py-2 w-8"></th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {measurements.map((m, i) => (
-                                                <tr key={i} className={i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
-                                                    <td className="px-2 py-1 text-center text-xs text-slate-400">{i + 1}</td>
-                                                    {(['day_label', 'hour_label', 'dynamic_level', 'pump_rpm', 'amp_reading', 'flow_lps', 'nozzle', 'observations'] as const).map(field => (
-                                                        <td key={field} className="border-l border-slate-100 dark:border-slate-800 px-1 py-0.5">
-                                                            <input type="text" value={m[field] || ''} onChange={e => updateMeasurement(i, field, e.target.value)} className={tdInput} />
+                                                <tr key={i} className={m._intermediate ? 'bg-amber-50/70 dark:bg-amber-900/10' : i % 2 === 0 ? 'bg-white dark:bg-slate-900' : 'bg-cyan-50/40 dark:bg-cyan-900/10'}>
+                                                    <td className="px-1 py-1 text-center text-xs text-slate-400 whitespace-nowrap">
+                                                        <span title={m._intermediate ? 'Lectura intermedia' : undefined}>{i + 1}{m._intermediate ? '*' : ''}</span>
+                                                        <button type="button" onClick={() => insertIntermediate(i)} className="ml-1 rounded align-middle text-slate-300 hover:text-cyan-600" title="Insertar lectura intermedia debajo">
+                                                            <span className="material-symbols-outlined text-[15px]">add_circle</span>
+                                                        </button>
+                                                    </td>
+                                                    {(['day_label', 'hour_label', 'dynamic_level', 'pump_rpm', 'amp_reading', 'flow_lps', 'ph', 'conductivity', 'hardness', 'nozzle', 'observations'] as const).map(field => (
+                                                        <td key={field} className={`border-l border-slate-100 dark:border-slate-800 px-1 py-0.5 ${(QUALITY_FIELDS as readonly string[]).includes(field) ? 'bg-teal-50/50 dark:bg-teal-900/10' : ''}`}>
+                                                            <input type="text" inputMode={field === 'day_label' || field === 'hour_label' || field === 'observations' || field === 'nozzle' ? undefined : 'decimal'}
+                                                                value={m[field] || ''} onChange={e => updateMeasurement(i, field, e.target.value)}
+                                                                className={`${tdInput} ${(field === 'day_label' || field === 'hour_label') && m._auto ? 'text-slate-400' : ''}`}
+                                                                placeholder={field === 'day_label' ? 'dd/mm/aaaa' : field === 'hour_label' ? 'hh:mm' : ''} />
                                                         </td>
                                                     ))}
+                                                    <td className="px-1 text-center">
+                                                        <button type="button" onClick={() => removeRow(i)} className="rounded p-0.5 text-slate-300 hover:bg-red-50 hover:text-red-500" title="Quitar fila">
+                                                            <span className="material-symbols-outlined text-[15px]">close</span>
+                                                        </button>
+                                                    </td>
                                                 </tr>
                                             ))}
                                         </tbody>

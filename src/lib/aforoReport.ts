@@ -15,6 +15,9 @@ export interface AforoReportMeasurement {
     amp_reading?: string | null;
     flow_lps?: string | null;
     nozzle?: string | null;
+    ph?: string | null;
+    conductivity?: string | null;
+    hardness?: string | null;
     observations?: string | null;
 }
 
@@ -203,7 +206,9 @@ export function buildAforoCurveSvg(
     const xDomain = niceDomain(Math.min(...xValues), Math.max(...xValues), 6, 2);
     const yDomain = niceDomain(Math.min(...yValues), Math.max(...yValues), 5, 1);
 
-    const sx = (v: number) => margin.left + ((v - xDomain.start) / (xDomain.end - xDomain.start)) * plotW;
+    // Eje de metros invertido: el nivel más profundo a la izquierda, así la curva se ve descendiendo
+    // conforme el nivel dinámico baja respecto al estático
+    const sx = (v: number) => margin.left + ((xDomain.end - v) / (xDomain.end - xDomain.start)) * plotW;
     const sy = (v: number) => margin.top + plotH - ((v - yDomain.start) / (yDomain.end - yDomain.start)) * plotH;
     const bottom = margin.top + plotH;
 
@@ -265,8 +270,96 @@ export function buildAforoCurveSvg(
         ${recommendedLine}
         ${staticLine}
         ${markers}
-        <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Nivel dinámico (m)</text>
+        <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Nivel dinámico (m) — más profundo hacia la izquierda</text>
         <text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Caudal (L/s)</text>
+    </svg>`;
+}
+
+/** Gasto específico (L/s por metro de abatimiento) de los puntos estabilizados */
+export function getSpecificCapacityPoints(
+    rawPoints: AforoStabilityPoint[] | null | undefined,
+    staticLevelRaw: number | string | null | undefined,
+) {
+    const staticLevel = parseAforoNumber(staticLevelRaw);
+    if (staticLevel === null) return [];
+    return getValidStabilityPoints(rawPoints)
+        .map(p => ({ ...p, drawdown: p.level_m - staticLevel }))
+        .filter(p => p.drawdown > 0)
+        .map(p => ({ ...p, specific: p.flow_lps / p.drawdown }))
+        .sort((a, b) => a.flow_lps - b.flow_lps || a.level_m - b.level_m);
+}
+
+/** Segunda gráfica: gasto específico (L/s/m) contra caudal de los puntos estabilizados */
+export function buildSpecificCapacitySvg(
+    rawPoints: AforoStabilityPoint[] | null | undefined,
+    staticLevelRaw: number | string | null | undefined,
+    options: { width?: number; height?: number } = {},
+): string {
+    const points = getSpecificCapacityPoints(rawPoints, staticLevelRaw);
+    if (points.length === 0) return '';
+
+    const width = options.width || 720;
+    const height = options.height || 340;
+    const margin = { top: 28, right: 28, bottom: 56, left: 64 };
+    const plotW = width - margin.left - margin.right;
+    const plotH = height - margin.top - margin.bottom;
+    const gradientId = `aforoSpec${++svgCounter}`;
+
+    const xs = points.map(p => p.flow_lps);
+    const ys = points.map(p => p.specific);
+    const xDomain = niceDomain(Math.min(...xs), Math.max(...xs), 6, 1);
+    const yMax = Math.max(...ys);
+    const yDomain = niceDomain(0, yMax, 5, yMax * 0.1 || 0.1);
+    const yStart = Math.max(0, yDomain.start);
+    const yTicks = yDomain.ticks.filter(t => t >= yStart);
+
+    const sx = (v: number) => margin.left + ((v - xDomain.start) / (xDomain.end - xDomain.start)) * plotW;
+    const sy = (v: number) => margin.top + plotH - ((v - yStart) / (yDomain.end - yStart)) * plotH;
+    const bottom = margin.top + plotH;
+
+    const grid = [
+        ...xDomain.ticks.map(t => `<line x1="${sx(t).toFixed(1)}" y1="${margin.top}" x2="${sx(t).toFixed(1)}" y2="${bottom}" stroke="${BRAND.line}" stroke-width="1"/>
+            <text x="${sx(t).toFixed(1)}" y="${bottom + 18}" text-anchor="middle" font-size="11" fill="${BRAND.muted}">${formatAforoNumber(t)}</text>`),
+        ...yTicks.map(t => `<line x1="${margin.left}" y1="${sy(t).toFixed(1)}" x2="${margin.left + plotW}" y2="${sy(t).toFixed(1)}" stroke="${BRAND.line}" stroke-width="1"/>
+            <text x="${margin.left - 10}" y="${(sy(t) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${BRAND.muted}">${formatAforoNumber(t)}</text>`),
+    ].join('');
+
+    const uniqueX = xs.every((x, i) => i === 0 || x > xs[i - 1]);
+    const linePath = uniqueX ? monotonePath(xs, ys, sx, sy) : xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${sx(x).toFixed(1)},${sy(ys[i]).toFixed(1)}`).join(' ');
+    const areaPath = linePath && points.length > 1
+        ? `${linePath} L${sx(xs[xs.length - 1]).toFixed(1)},${bottom} L${sx(xs[0]).toFixed(1)},${bottom} Z`
+        : '';
+
+    const color = '#7c3aed';
+    const markers = points.map(p => {
+        const cx = sx(p.flow_lps);
+        const cy = sy(p.specific);
+        const label = `${formatAforoNumber(p.specific)} L/s/m`;
+        const labelW = label.length * 6.2 + 14;
+        const above = cy - 34 > margin.top;
+        const ly = above ? cy - 30 : cy + 12;
+        const lx = Math.min(Math.max(cx - labelW / 2, margin.left + 2), margin.left + plotW - labelW - 2);
+        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="#ffffff" stroke="${color}" stroke-width="3"/>
+            <rect x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="#4c1d95"/>
+            <text x="${(lx + labelW / 2).toFixed(1)}" y="${(ly + 14).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">${esc(label)}</text>`;
+    }).join('');
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Gasto específico de los puntos estabilizados" style="display:block;max-width:100%;height:auto;font-family:'Segoe UI',Arial,sans-serif">
+        <defs>
+            <linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${color}" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="${color}" stop-opacity="0.02"/>
+            </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>
+        ${grid}
+        <line x1="${margin.left}" y1="${bottom}" x2="${margin.left + plotW}" y2="${bottom}" stroke="${BRAND.muted}" stroke-width="1.2"/>
+        <line x1="${margin.left}" y1="${margin.top}" x2="${margin.left}" y2="${bottom}" stroke="${BRAND.muted}" stroke-width="1.2"/>
+        ${areaPath ? `<path d="${areaPath}" fill="url(#${gradientId})"/>` : ''}
+        ${linePath && points.length > 1 ? `<path d="${linePath}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+        ${markers}
+        <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Caudal (L/s)</text>
+        <text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Gasto específico (L/s/m)</text>
     </svg>`;
 }
 
@@ -294,6 +387,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
     const recommended = parseAforoNumber(rec.recommended_flow_lps);
     const staticLevel = parseAforoNumber(rec.hydrostatic_level);
     const curveSvg = buildAforoCurveSvg(rec.stability_points, { recommendedFlow: recommended, staticLevel });
+    const specificSvg = buildSpecificCapacitySvg(rec.stability_points, staticLevel);
     const measurements = [...(rec.measurements || [])].sort((a, b) => (a.row_index || 0) - (b.row_index || 0));
     const reportDate = formatDate(rec.start_datetime || rec.created_at);
     const duration = rec.duration_hours ? `${rec.duration_hours} horas` : '';
@@ -302,11 +396,11 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
 
     const readingsRows = measurements.map((m, i) => `<tr>
         <td>${i + 1}</td><td>${esc(m.day_label)}</td><td>${esc(m.hour_label)}</td><td>${esc(m.dynamic_level)}</td>
-        <td>${esc(m.pump_rpm)}</td><td>${esc(m.amp_reading)}</td><td>${esc(m.flow_lps)}</td><td>${esc(m.nozzle)}</td>
+        <td>${esc(m.pump_rpm)}</td><td>${esc(m.amp_reading)}</td><td>${esc(m.flow_lps)}</td><td>${esc(m.ph)}</td><td>${esc(m.conductivity)}</td><td>${esc(m.hardness)}</td><td>${esc(m.nozzle)}</td>
         <td class="left">${esc(m.observations)}</td></tr>`).join('');
 
     const pointsRows = points.map((p, i) => `<tr>
-        <td>${i + 1}</td><td><strong>${formatAforoNumber(p.level_m)}</strong></td><td><strong>${formatAforoNumber(p.flow_lps)}</strong></td><td>${esc(p.speed) || '—'}</td>${staticLevel !== null ? `<td>${formatAforoNumber(p.level_m - staticLevel)}</td>` : ''}</tr>`).join('');
+        <td>${i + 1}</td><td><strong>${formatAforoNumber(p.level_m)}</strong></td><td><strong>${formatAforoNumber(p.flow_lps)}</strong></td><td>${esc(p.speed) || '—'}</td>${staticLevel !== null ? `<td>${formatAforoNumber(p.level_m - staticLevel)}</td><td>${p.level_m - staticLevel > 0 ? formatAforoNumber(p.flow_lps / (p.level_m - staticLevel)) : '—'}</td>` : ''}</tr>`).join('');
 
     return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"/>
 <title>Reporte de Aforo ${esc(rec.folio || '')} ${esc(rec.location || '')}</title>
@@ -369,7 +463,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
 
   .curve-layout { display: grid; grid-template-columns: 1fr; gap: 12px; }
   .curve-layout table { max-width: 380px; }
-  .chart-box { border: 1px solid ${BRAND.line}; border-radius: 10px; padding: 8px; }
+  .chart-box { border: 1px solid ${BRAND.line}; border-radius: 10px; padding: 8px; page-break-inside: avoid; break-inside: avoid; }
   .chart-title { text-align: center; font-size: 11px; font-weight: 800; color: ${BRAND.navy}; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
   .text-block { border: 1px solid ${BRAND.line}; border-radius: 10px; padding: 12px 14px; font-size: 11.5px; text-align: justify; }
   .rec-block { background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid ${BRAND.accent}; border-radius: 10px; padding: 12px 14px; font-size: 11.5px; }
@@ -450,8 +544,8 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
   </div>
   <h2>Registro de lecturas</h2>
   <table>
-    <thead><tr><th>#</th><th>Día</th><th>Hora</th><th>Nivel dinámico</th><th>Vel. bomba / Hz</th><th>Amp.</th><th>Gasto L/s</th><th>Boquilla</th><th>Observaciones</th></tr></thead>
-    <tbody>${readingsRows || '<tr><td colspan="9" class="empty">Sin lecturas registradas</td></tr>'}</tbody>
+    <thead><tr><th>#</th><th>Día</th><th>Hora</th><th>Nivel dinámico</th><th>Vel. bomba / Hz</th><th>Amp.</th><th>Gasto L/s</th><th>pH</th><th>Conduct.</th><th>Dureza</th><th>Boquilla</th><th>Observaciones</th></tr></thead>
+    <tbody>${readingsRows || '<tr><td colspan="12" class="empty">Sin lecturas registradas</td></tr>'}</tbody>
   </table>
 </section>
 
@@ -460,10 +554,11 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
   <h2>Puntos de estabilidad y curva de comportamiento hidráulico</h2>
   ${points.length ? `<div class="curve-layout">
     <table>
-      <thead><tr><th>#</th><th>Metros</th><th>L/s</th><th>Hz / RPM</th>${staticLevel !== null ? '<th>Abatimiento (m)</th>' : ''}</tr></thead>
+      <thead><tr><th>#</th><th>Metros</th><th>L/s</th><th>Hz / RPM</th>${staticLevel !== null ? '<th>Abatimiento (m)</th><th>Gasto esp. (L/s/m)</th>' : ''}</tr></thead>
       <tbody>${pointsRows}</tbody>
     </table>
     <div class="chart-box"><div class="chart-title">Curva de comportamiento hidráulico</div>${curveSvg}</div>
+    ${specificSvg ? `<div class="chart-box"><div class="chart-title">Gasto específico de los puntos estabilizados</div>${specificSvg}</div>` : ''}
   </div>` : '<p class="empty">No se registraron puntos de estabilidad para este aforo.</p>'}
 
   <h2>Análisis hidráulico y observaciones</h2>
