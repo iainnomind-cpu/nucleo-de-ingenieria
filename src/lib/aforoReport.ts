@@ -182,34 +182,37 @@ function monotonePath(xs: number[], ys: number[], sx: (v: number) => number, sy:
 
 let svgCounter = 0;
 
-/** Gráfica de la curva de aforo: nivel dinámico (m) contra caudal (L/s) */
+/**
+ * Gráfica de la curva de aforo: caudal (L/s) en el eje X y nivel dinámico (m) en el eje Y.
+ * El eje Y va hacia abajo (profundidad), así la curva desciende conforme aumenta el gasto.
+ */
 export function buildAforoCurveSvg(
     rawPoints: AforoStabilityPoint[] | null | undefined,
     options: { recommendedFlow?: number | null; staticLevel?: number | string | null; width?: number; height?: number } = {},
 ): string {
-    const points = getValidStabilityPoints(rawPoints);
+    const points = getValidStabilityPoints(rawPoints)
+        .sort((a, b) => a.flow_lps - b.flow_lps || a.level_m - b.level_m);
     if (points.length === 0) return '';
 
     const width = options.width || 720;
-    const height = options.height || 380;
-    const margin = { top: 28, right: 28, bottom: 56, left: 64 };
+    const height = options.height || 400;
+    const margin = { top: 28, right: 28, bottom: 56, left: 72 };
     const plotW = width - margin.left - margin.right;
     const plotH = height - margin.top - margin.bottom;
     const recommended = parseAforoNumber(options.recommendedFlow);
     const staticLevel = parseAforoNumber(options.staticLevel);
     const gradientId = `aforoArea${++svgCounter}`;
 
-    const xs = points.map(p => p.level_m);
-    const ys = points.map(p => p.flow_lps);
-    const yValues = recommended !== null ? [...ys, recommended] : ys;
-    const xValues = staticLevel !== null ? [...xs, staticLevel] : xs;
-    const xDomain = niceDomain(Math.min(...xValues), Math.max(...xValues), 6, 2);
-    const yDomain = niceDomain(Math.min(...yValues), Math.max(...yValues), 5, 1);
+    const flows = points.map(p => p.flow_lps);
+    const levels = points.map(p => p.level_m);
+    const xValues = recommended !== null ? [...flows, recommended] : flows;
+    const yValues = staticLevel !== null ? [...levels, staticLevel] : levels;
+    const xDomain = niceDomain(Math.min(...xValues), Math.max(...xValues), 6, 1);
+    const yDomain = niceDomain(Math.min(...yValues), Math.max(...yValues), 6, 2);
 
-    // Eje de metros invertido: el nivel más profundo a la izquierda, así la curva se ve descendiendo
-    // conforme el nivel dinámico baja respecto al estático
-    const sx = (v: number) => margin.left + ((xDomain.end - v) / (xDomain.end - xDomain.start)) * plotW;
-    const sy = (v: number) => margin.top + plotH - ((v - yDomain.start) / (yDomain.end - yDomain.start)) * plotH;
+    const sx = (v: number) => margin.left + ((v - xDomain.start) / (xDomain.end - xDomain.start)) * plotW;
+    // Profundidad: valores mayores (más profundo) hacia abajo
+    const sy = (v: number) => margin.top + ((v - yDomain.start) / (yDomain.end - yDomain.start)) * plotH;
     const bottom = margin.top + plotH;
 
     const grid = [
@@ -219,46 +222,54 @@ export function buildAforoCurveSvg(
             <text x="${margin.left - 10}" y="${(sy(t) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${BRAND.muted}">${formatAforoNumber(t)}</text>`),
     ].join('');
 
-    const linePath = monotonePath(xs, ys, sx, sy);
+    const linePath = monotonePath(flows, levels, sx, sy);
+    // Área entre la curva y la parte superior (abatimiento)
     const areaPath = linePath
-        ? `${linePath} L${sx(xs[xs.length - 1]).toFixed(1)},${bottom} L${sx(xs[0]).toFixed(1)},${bottom} Z`
+        ? `${linePath} L${sx(flows[flows.length - 1]).toFixed(1)},${margin.top} L${sx(flows[0]).toFixed(1)},${margin.top} Z`
         : '';
 
-    const recommendedLine = recommended !== null
-        ? `<line x1="${margin.left}" y1="${sy(recommended).toFixed(1)}" x2="${margin.left + plotW}" y2="${sy(recommended).toFixed(1)}" stroke="${BRAND.accent}" stroke-width="1.5" stroke-dasharray="6 4"/>
-           <text x="${margin.left + plotW - 4}" y="${(sy(recommended) - 6).toFixed(1)}" text-anchor="end" font-size="11" font-weight="700" fill="#b45309">Recomendado: ${formatAforoNumber(recommended)} L/s</text>`
-        : '';
-
-    // Nivel estático: línea vertical (profundidad del agua con el pozo en reposo)
-    let staticLine = '';
-    if (staticLevel !== null) {
-        const x = sx(staticLevel);
-        const label = `Nivel estático: ${formatAforoNumber(staticLevel)} m`;
+    // Gasto recomendado: línea vertical
+    let recommendedLine = '';
+    if (recommended !== null) {
+        const x = sx(recommended);
+        const label = `Recomendado: ${formatAforoNumber(recommended)} L/s`;
         const labelW = label.length * 6.2 + 14;
         const lx = Math.min(Math.max(x - labelW / 2, margin.left + 2), margin.left + plotW - labelW - 2);
-        staticLine = `<line x1="${x.toFixed(1)}" y1="${margin.top}" x2="${x.toFixed(1)}" y2="${bottom}" stroke="#0d9488" stroke-width="2" stroke-dasharray="6 4"/>
-            <rect x="${lx.toFixed(1)}" y="${margin.top + 4}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="#ccfbf1" stroke="#0d9488" stroke-width="1"/>
-            <text x="${(lx + labelW / 2).toFixed(1)}" y="${margin.top + 18}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f766e">${esc(label)}</text>`;
+        recommendedLine = `<line x1="${x.toFixed(1)}" y1="${margin.top}" x2="${x.toFixed(1)}" y2="${bottom}" stroke="${BRAND.accent}" stroke-width="1.5" stroke-dasharray="6 4"/>
+            <rect x="${lx.toFixed(1)}" y="${bottom - 26}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="#fffbeb" stroke="${BRAND.accent}" stroke-width="1"/>
+            <text x="${(lx + labelW / 2).toFixed(1)}" y="${bottom - 12}" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">${esc(label)}</text>`;
+    }
+
+    // Nivel estático: línea horizontal (profundidad del agua con el pozo en reposo)
+    let staticLine = '';
+    if (staticLevel !== null) {
+        const y = sy(staticLevel);
+        const label = `Nivel estático: ${formatAforoNumber(staticLevel)} m`;
+        const labelW = label.length * 6.2 + 14;
+        const ly = y + 26 < bottom ? y + 4 : y - 24;
+        staticLine = `<line x1="${margin.left}" y1="${y.toFixed(1)}" x2="${margin.left + plotW}" y2="${y.toFixed(1)}" stroke="#0d9488" stroke-width="2" stroke-dasharray="6 4"/>
+            <rect x="${(margin.left + plotW - labelW - 4).toFixed(1)}" y="${ly.toFixed(1)}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="#ccfbf1" stroke="#0d9488" stroke-width="1"/>
+            <text x="${(margin.left + plotW - labelW / 2 - 4).toFixed(1)}" y="${(ly + 14).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#0f766e">${esc(label)}</text>`;
     }
 
     const markers = points.map(p => {
-        const cx = sx(p.level_m);
-        const cy = sy(p.flow_lps);
-        const label = `${formatAforoNumber(p.level_m)} m · ${formatAforoNumber(p.flow_lps)} L/s`;
+        const cx = sx(p.flow_lps);
+        const cy = sy(p.level_m);
+        const label = `${formatAforoNumber(p.flow_lps)} L/s · ${formatAforoNumber(p.level_m)} m`;
         const labelW = label.length * 6.2 + 14;
-        const above = cy - 34 > margin.top;
-        const ly = above ? cy - 30 : cy + 12;
+        const below = cy + 34 < bottom;
+        const ly = below ? cy + 12 : cy - 30;
         const lx = Math.min(Math.max(cx - labelW / 2, margin.left + 2), margin.left + plotW - labelW - 2);
         return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="6" fill="#ffffff" stroke="${BRAND.primaryDark}" stroke-width="3"/>
             <rect x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" width="${labelW.toFixed(1)}" height="20" rx="10" fill="${BRAND.navy}"/>
             <text x="${(lx + labelW / 2).toFixed(1)}" y="${(ly + 14).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">${esc(label)}</text>`;
     }).join('');
 
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Curva de aforo: caudal contra nivel dinámico" style="display:block;max-width:100%;height:auto;font-family:'Segoe UI',Arial,sans-serif">
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Curva de aforo: nivel dinámico contra caudal" style="display:block;max-width:100%;height:auto;font-family:'Segoe UI',Arial,sans-serif">
         <defs>
             <linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="${BRAND.primary}" stop-opacity="0.28"/>
-                <stop offset="100%" stop-color="${BRAND.primary}" stop-opacity="0.02"/>
+                <stop offset="0%" stop-color="${BRAND.primary}" stop-opacity="0.02"/>
+                <stop offset="100%" stop-color="${BRAND.primary}" stop-opacity="0.24"/>
             </linearGradient>
         </defs>
         <rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>
@@ -267,11 +278,11 @@ export function buildAforoCurveSvg(
         <line x1="${margin.left}" y1="${margin.top}" x2="${margin.left}" y2="${bottom}" stroke="${BRAND.muted}" stroke-width="1.2"/>
         ${areaPath ? `<path d="${areaPath}" fill="url(#${gradientId})"/>` : ''}
         ${linePath ? `<path d="${linePath}" fill="none" stroke="${BRAND.primaryDark}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
-        ${recommendedLine}
         ${staticLine}
+        ${recommendedLine}
         ${markers}
-        <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Nivel dinámico (m) — más profundo hacia la izquierda</text>
-        <text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Caudal (L/s)</text>
+        <text x="${margin.left + plotW / 2}" y="${height - 12}" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Caudal (L/s)</text>
+        <text transform="translate(18 ${margin.top + plotH / 2}) rotate(-90)" text-anchor="middle" font-size="12" font-weight="700" fill="${BRAND.navy}">Nivel dinámico (m) — profundidad</text>
     </svg>`;
 }
 
