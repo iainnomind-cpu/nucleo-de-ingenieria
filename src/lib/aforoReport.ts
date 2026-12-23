@@ -406,7 +406,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
     const maxLevel = points.length ? Math.max(...points.map(p => p.level_m)) : null;
 
     const readingsRows = measurements.map((m, i) => `<tr>
-        <td>${i + 1}</td><td>${esc(m.day_label)}</td><td>${esc(m.hour_label)}</td><td>${esc(m.dynamic_level)}</td>
+        <td>${i + 1}</td><td class="nowrap">${esc(m.day_label)}</td><td class="nowrap">${esc(m.hour_label)}</td><td>${esc(m.dynamic_level)}</td>
         <td>${esc(m.pump_rpm)}</td><td>${esc(m.amp_reading)}</td><td>${esc(m.flow_lps)}</td><td>${esc(m.ph)}</td><td>${esc(m.conductivity)}</td><td>${esc(m.hardness)}</td><td>${esc(m.nozzle)}</td>
         <td class="left">${esc(m.observations)}</td></tr>`).join('');
 
@@ -469,6 +469,8 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
   th { background: ${BRAND.navy}; color: #fff; padding: 6px 5px; font-weight: 700; font-size: 9.5px; }
   td { border-bottom: 1px solid ${BRAND.line}; padding: 5px; text-align: center; }
   td.left { text-align: left; }
+  td.nowrap { white-space: nowrap; }
+  table.readings th, table.readings td { padding: 1.5px 4px; line-height: 1.25; }
   tbody tr:nth-child(even) td { background: #f8fafc; }
   tr { page-break-inside: avoid; }
 
@@ -554,7 +556,7 @@ export function buildAforoReportHtml(rec: AforoReportData, clientName?: string |
     </div>
   </div>
   <h2>Registro de lecturas</h2>
-  <table>
+  <table class="readings">
     <thead><tr><th>#</th><th>Día</th><th>Hora</th><th>Nivel dinámico</th><th>Vel. bomba / Hz</th><th>Amp.</th><th>Gasto L/s</th><th>pH</th><th>Conduct.</th><th>Dureza</th><th>Boquilla</th><th>Observaciones</th></tr></thead>
     <tbody>${readingsRows || '<tr><td colspan="12" class="empty">Sin lecturas registradas</td></tr>'}</tbody>
   </table>

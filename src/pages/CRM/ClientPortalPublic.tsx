@@ -939,8 +939,8 @@ export default function ClientPortalPublic() {
                                                 {/* Las lecturas con observaciones siempre se muestran, aunque pasen de las primeras 5 */}
                                                 {(a.measurements as any[]).sort((x,y) => x.row_index - y.row_index).filter((m: any, i) => i < 5 || m.observations).map((m: any, i) => (
                                                     <tr key={i} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
-                                                        <td className="px-4 py-2 font-medium">{m.day_label || '-'}</td>
-                                                        <td className="px-4 py-2">{m.hour_label || '-'}</td>
+                                                        <td className="px-4 py-2 font-medium whitespace-nowrap">{m.day_label || '-'}</td>
+                                                        <td className="px-4 py-2 whitespace-nowrap">{m.hour_label || '-'}</td>
                                                         <td className="px-4 py-2">{m.dynamic_level || '-'}</td>
                                                         <td className="px-4 py-2">{m.flow_lps || '-'}</td>
                                                         <td className="px-4 py-2">{m.observations || '-'}</td>

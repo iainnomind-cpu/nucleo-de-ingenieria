@@ -77,13 +77,19 @@ const pad2 = (n: number) => String(n).padStart(2, '0');
 const formatDayLabel = (d: Date) => `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
 const formatHourLabel = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 
-/** Interpreta "dd/mm/aaaa" + "HH:mm" de una fila; null si no se puede */
+/** Interpreta "dd/mm/aaaa" + la hora de una fila ("14:00", "2 p.m.", "12 a.m.", "13 p.m."); null si no se puede */
 function parseRowDate(day?: string, hour?: string): Date | null {
     const dm = (day || '').trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
-    const hm = (hour || '').trim().match(/^(\d{1,2}):(\d{2})/);
+    const hm = (hour || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s*m\.?|h(?:rs?)?\.?)?$/i);
     if (!dm || !hm) return null;
+    const meridiem = hm[3]?.toLowerCase();
+    let hours = Number(hm[1]);
+    if (meridiem === 'p' && hours < 12) hours += 12;
+    if (meridiem === 'a' && hours === 12) hours = 0;
+    const minutes = Number(hm[2] || 0);
+    if (hours > 23 || minutes > 59) return null;
     const year = dm[3].length === 2 ? 2000 + Number(dm[3]) : Number(dm[3]);
-    const date = new Date(year, Number(dm[2]) - 1, Number(dm[1]), Number(hm[1]), Number(hm[2]));
+    const date = new Date(year, Number(dm[2]) - 1, Number(dm[1]), hours, minutes);
     return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -699,12 +705,12 @@ export default function AforoTab() {
                                 </div>
                                 <p className="mb-2 text-xs text-slate-500">La fecha y la hora se llenan solas cada hora desde el inicio del aforo y se pueden corregir. Usa <span className="material-symbols-outlined align-middle text-[14px]">add_circle</span> para meter una lectura intermedia entre dos horas.</p>
                                 <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                                    <table className="w-full min-w-[1200px]">
+                                    <table className="w-full min-w-[1260px]">
                                         <thead>
                                             <tr className="bg-cyan-700 text-white text-[11px]">
                                                 <th className="px-2 py-2 text-center w-14">#</th>
-                                                <th className="px-2 py-2 w-24">Día</th>
-                                                <th className="px-2 py-2 w-16">Hora</th>
+                                                <th className="px-2 py-2 w-28 min-w-[7rem]">Día</th>
+                                                <th className="px-2 py-2 w-28 min-w-[7rem]">Hora</th>
                                                 <th className="px-2 py-2">Dinámico</th>
                                                 <th className="px-2 py-2">Vel. Bomba R.P.M.</th>
                                                 <th className="px-2 py-2">Lectura Amp.</th>
